@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": ".."
+		},
+		{
+			"name": "Bibou_rosto",
+			"path": "../../PlatformIO/Projects/Bibou_rosto"
+		}
+	],
+	"settings": {
+		"liveServer.settings.multiRootWorkspaceName": "bibou_ESP"
+	}
+}
