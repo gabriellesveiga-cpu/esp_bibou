@@ -1,0 +1,173 @@
+--- a/cerebro/config_esp32.py
++++ b/cerebro/config_esp32.py
+@@ -13,6 +13,10 @@
+ ESP32_FISICA_PORTA = 80
+ ESP32_VIRTUAL_IP = "127.0.0.1"
+ ESP32_TIMEOUT = 2.0
++
++
++def expressoes_fisicas_habilitadas():
++    return os.getenv("BIBOU_EXPRESSOES_FISICAS") == "1"
+ 
+ 
+ def obter_configuracao(modo=None):
+--- a/cerebro/comunicacao_esp32.py
++++ b/cerebro/comunicacao_esp32.py
+@@ -3,7 +3,7 @@
+ from http.client import HTTPConnection, HTTPException
+ from urllib.parse import urlencode
+ 
+-from config_esp32 import obter_configuracao
++from config_esp32 import expressoes_fisicas_habilitadas, obter_configuracao
+ from protocolo_esp32 import ProtocoloESP32
+ 
+ 
+@@ -115,6 +115,11 @@
+             return self._falha("comando_invalido", "O comando HTTP deve ser um texto.")
+ 
+         sistema, _, acao = comando.partition(":")
++        if self.modo == "fisico" and not (
++            sistema == "rosto" and acao in ACOES_HTTP["rosto"]
++            and expressoes_fisicas_habilitadas()
++        ):
++            return self._falha("modo_somente_leitura", "Comando fisico bloqueado.")
+         velocidade_valida = (
+             sistema == "velocidade" and acao.isascii() and acao.isdecimal()
+             and len(acao) <= 3 and int(acao) <= 100
+--- a/cerebro/controlador.py
++++ b/cerebro/controlador.py
+@@ -225,6 +225,18 @@
+                 self.atualizar_servidor({"status": status, "expressao": dados["expressao"]})
+             return {**resultado, "estado": dados}
+ 
++    def enviar_expressao_fisica(self, expressao):
++        if self.comunicacao.modo != "fisico":
++            return self._bloqueio_modo_fisico()
++
++        with self._controle_externo:
++            resultado = self.comunicacao.enviar_comando(f"rosto:{expressao}")
++            if not resultado["sucesso"]:
++                return resultado
++            estado = resultado["dados"]
++            self.atualizar_servidor({"expressao": estado["expressao"]})
++            return {**resultado, "estado": estado}
++
+     def atualizar_servidor(self, dados):
+         endereco = "http://127.0.0.1:5000/estado"
+ 
+--- a/cerebro/api.py
++++ b/cerebro/api.py
+@@ -18,6 +18,7 @@
+     if caminho not in sys.path:
+         sys.path.insert(0, caminho)
+ 
++from config_esp32 import expressoes_fisicas_habilitadas
+ from controlador import ControladorBibo
+ 
+ app = Flask(__name__)
+@@ -115,7 +116,7 @@
+     estado = resultado["estado"]
+     resposta = {
+         "sucesso": True,
+-        "esp32_estado": estado_simulado(estado),
++        "esp32_estado": estado if controlador.comunicacao.modo == "fisico" else estado_simulado(estado),
+         "estado": resultado.get("estado_legado", (
+             "DISPONIVEL" if estado["motores"]["movimento"] == "parado" else "MOVIMENTANDO"
+         )),
+@@ -131,6 +132,7 @@
+         "modo": modo,
+         "geracao": geracao_modo,
+         "somente_leitura": modo == "fisico",
++        "expressoes_manuais": modo != "fisico" or expressoes_fisicas_habilitadas(),
+     }
+ 
+ 
+@@ -396,10 +398,16 @@
+         erro_geracao = validar_geracao_modo()
+         if erro_geracao is not None:
+             return erro_geracao
+-        if controlador.comunicacao.modo == "fisico":
+-            return jsonify({"erro": "Modo fisico disponivel somente para leitura."}), 503
++        fisico = controlador.comunicacao.modo == "fisico"
++        if fisico and not expressoes_fisicas_habilitadas():
++            return jsonify({"erro": "Expressoes fisicas desativadas."}), 503
++        if fisico and request.headers.get("X-Bibou-Geracao-Modo") != str(geracao_modo):
++            return jsonify({"erro": "Informe a geracao atual.", **modo_atual()}), 409
+         try:
+-            resultado = controlador.enviar_comando({"sistema": "rosto", "acao": expressao})
++            if fisico:
++                resultado = controlador.enviar_expressao_fisica(expressao)
++            else:
++                resultado = controlador.enviar_comando({"sistema": "rosto", "acao": expressao})
+         except Exception as erro:
+             print("[API] Falha ao definir expressao:", type(erro).__name__)
+             return jsonify({"erro": "Expressao nao confirmada pela ESP32."}), 502
+--- a/bibo-os/site/js/expressoes.js
++++ b/bibo-os/site/js/expressoes.js
+@@ -119,7 +119,7 @@
+   let timerFimPiscar = null;
+   let modoEsp32 = null;
+   let geracaoModo = null;
+-  let modoSomenteLeitura = true;
++  let expressoesManuais = false;
+   let dadosSimulados = false;
+   let trocaEmCurso = false;
+   let prazoNotificacaoModo = null;
+@@ -266,14 +266,14 @@
+     animacoesInput.checked = animacoes;
+ 
+     document.querySelectorAll("[data-expressao]").forEach(botao => {
+-      botao.disabled = trocaEmCurso || modoEsp32 === "fisico";
++      botao.disabled = trocaEmCurso || (modoEsp32 === "fisico" && !podeEnviarExpressao());
+       const selecionado = botao.dataset.expressao === atual;
+       botao.classList.toggle("ativo", selecionado);
+       botao.setAttribute("aria-pressed", String(selecionado));
+     });
+ 
+     document.querySelectorAll("[data-olhar]").forEach(botao => {
+-      botao.disabled = trocaEmCurso || modoEsp32 === "fisico";
++      botao.disabled = trocaEmCurso || (modoEsp32 === "fisico" && !podeEnviarExpressao());
+       const selecionado = botao.dataset.olhar === olhar;
+       botao.classList.toggle("ativo", selecionado);
+       botao.setAttribute("aria-pressed", String(selecionado));
+@@ -387,11 +387,11 @@
+   });
+ 
+   function podeEnviarExpressao() {
+-    return !modoSomenteLeitura && geracaoModo !== null && ["virtual", "virtual_externo"].includes(modoEsp32);
++    return expressoesManuais && geracaoModo !== null;
+   }
+ 
+   function selecionar(expressao) {
+-    if (!Object.hasOwn(expressoes, expressao) || enviando || trocaEmCurso || modoEsp32 === "fisico") return false;
++    if (!Object.hasOwn(expressoes, expressao) || enviando || trocaEmCurso || (modoEsp32 === "fisico" && !podeEnviarExpressao())) return false;
+ 
+     const codigo = codigos.get(expressao);
+     if (codigo && podeEnviarExpressao()) {
+@@ -407,7 +407,7 @@
+   }
+ 
+   function olharPara(direcao) {
+-    if (!["esquerda", "centro", "direita"].includes(direcao) || enviando || trocaEmCurso || modoEsp32 === "fisico") return false;
++    if (!["esquerda", "centro", "direita"].includes(direcao) || enviando || trocaEmCurso || (modoEsp32 === "fisico" && !podeEnviarExpressao())) return false;
+ 
+     if (podeEnviarExpressao()) {
+       enviarExpressao(direcao === "centro" ? "normal" : direcao);
+@@ -476,7 +476,7 @@
+     try {
+       const destino = await obterJson(`${API}/modo`, { signal: pedido.signal });
+       if (versao !== revisao) return;
+-      if (destino.modo !== modo || destino.geracao !== geracao || destino.somente_leitura !== false) {
++      if (destino.modo !== modo || destino.geracao !== geracao || destino.expressoes_manuais !== true) {
+         throw new Error("Modo ou geração alterados");
+       }
+       const dados = await obterJson(`${API}/expressoes`, {
+@@ -517,7 +517,7 @@
+         previaLocal = false;
+       }
+       modoEsp32 = dados.esp32.modo;
+-      modoSomenteLeitura = dados.esp32.somente_leitura !== false;
++      expressoesManuais = dados.esp32.expressoes_manuais === true;
+       geracaoModo = dados.esp32.online === true && Number.isSafeInteger(geracao) && geracao >= 0 ? geracao : null;
+       dadosSimulados = dados.esp32.estado?.simulado === true || ["virtual", "virtual_externo"].includes(modoEsp32);
+       const expressao = dados.esp32.estado?.expressao;

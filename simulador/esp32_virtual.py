@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
@@ -37,7 +38,7 @@ def comando_valido(grupo, valor):
 
 
 class Bibou:
-    def __init__(self):
+    def __init__(self, bateria_inicial=100.0):
         self.status = {
             "nome": "BIBOU",
             "online": True,
@@ -50,14 +51,16 @@ class Bibou:
                 "inclinacao": 0.0, "encoder_esquerdo": 0, "encoder_direito": 0,
             },
             "energia": {
-                "simulada": True, "bateria": 100.0, "carregando": False,
-                "baixa": False, "critica": False,
+                "simulada": True, "bateria": bateria_inicial, "carregando": False,
+                "baixa": bateria_inicial <= 25, "critica": bateria_inicial <= 10,
             },
             "seguranca": {"emergencia": False},
             "base": {"estado": "aguardando", "retorno_ativo": False},
         }
         self.fim_movimento = None
         self.fim_bracos = None
+        self.inicio_retorno = None
+        self.ultima_atualizacao = monotonic()
 
     def parar_motores(self):
         self.status["motores"]["movimento"] = "parado"
@@ -69,6 +72,36 @@ class Bibou:
 
     def atualizar(self):
         agora = monotonic()
+        energia = self.status["energia"]
+        base = self.status["base"]
+        delta = agora - self.ultima_atualizacao
+        self.ultima_atualizacao = agora
+        if energia["carregando"]:
+            energia["bateria"] = min(100.0, energia["bateria"] + 4 * delta)
+            if energia["bateria"] >= 100:
+                energia["carregando"] = False
+                base["estado"] = "carregada"
+        elif base["estado"] != "carregada":
+            ativo = self.fim_movimento is not None or self.fim_bracos is not None or base["retorno_ativo"]
+            energia["bateria"] = max(0.0, energia["bateria"] - delta * (0.6 if ativo else 0.15))
+
+        nivel = energia["bateria"]
+        energia.update(baixa=nivel <= 25, critica=nivel <= 10)
+        if energia["critica"]:
+            self.parar_motores()
+            self.parar_bracos()
+
+        if base["retorno_ativo"]:
+            decorrido = agora - self.inicio_retorno
+            if decorrido >= 9:
+                base.update(estado="carregando", retorno_ativo=False)
+                energia["carregando"] = True
+                self.inicio_retorno = None
+            elif decorrido >= 6:
+                base["estado"] = "encaixando"
+            elif decorrido >= 3:
+                base["estado"] = "aproximando"
+
         if self.fim_movimento is not None and agora >= self.fim_movimento:
             self.parar_motores()
             logging.info("EVENTO motores parados: comando expirou")
@@ -85,6 +118,8 @@ class Bibou:
             return "bateria critica"
         if energia["carregando"]:
             return "carregando"
+        if self.status["base"]["retorno_ativo"] or self.status["base"]["estado"] == "carregada":
+            return "base ocupada"
         if movimento == "frente" and sensores["obstaculo"] and sensores["distancia"] <= 15:
             return "obstaculo"
         return None
@@ -110,8 +145,8 @@ class Bibou:
         elif grupo == "braco":
             if valor == "parar":
                 self.parar_bracos()
-            elif emergencia["emergencia"]:
-                return "emergencia"
+            elif self.motivo_bloqueio_motor("braco"):
+                return self.motivo_bloqueio_motor("braco")
             else:
                 self.status["bracos"] = valor
                 self.fim_bracos = monotonic() + DURACAO_BRACOS[valor]
@@ -119,17 +154,24 @@ class Bibou:
             emergencia["emergencia"] = True
             self.parar_motores()
             self.parar_bracos()
-            if base["retorno_ativo"]:
+            if base["retorno_ativo"] or self.status["energia"]["carregando"]:
                 base.update(estado="interrompido", retorno_ativo=False)
+                self.status["energia"]["carregando"] = False
+                self.inicio_retorno = None
         elif grupo == "base":
             if valor == "retornar":
                 if emergencia["emergencia"]:
                     return "emergencia"
-                if self.status["energia"]["carregando"]:
-                    return "carregando"
-                base.update(estado="procurando", retorno_ativo=True)
+                if self.status["energia"]["carregando"] or base["estado"] == "carregada":
+                    return "na base"
+                if not base["retorno_ativo"]:
+                    self.inicio_retorno = monotonic()
+                    base.update(estado="procurando", retorno_ativo=True)
+                    self.parar_bracos()
             else:
                 base.update(estado="aguardando", retorno_ativo=False)
+                self.status["energia"]["carregando"] = False
+                self.inicio_retorno = None
             self.parar_motores()
         return None
 
@@ -137,7 +179,7 @@ class Bibou:
 class Servidor(HTTPServer):
     def __init__(self):
         super().__init__((HOST, PORTA), Requisicao)
-        self.bibou = Bibou()
+        self.bibou = Bibou(bateria_inicial=max(0, min(100, int(os.getenv("BIBOU_BATERIA_INICIAL", "100")))))
         self.timeout = 0.05
 
     def get_request(self):

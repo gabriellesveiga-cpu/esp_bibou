@@ -11,8 +11,8 @@
 #define WIFI_ESCOLA "NOME_DA_REDE_ESCOLA"
 #define SENHA_ESCOLA "SENHA_DA_REDE_ESCOLA"
 
-#define WIFI_CELULAR "NOME_DO_HOTSPOT"
-#define SENHA_CELULAR "SENHA_DO_HOTSPOT"
+#define WIFI_CELULAR "IPHONE"
+#define SENHA_CELULAR "12345678"
 
 // Troque por uma chave longa e exclusiva.
 // Nao use esta chave de exemplo em uso real.
