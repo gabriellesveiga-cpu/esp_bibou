@@ -6,246 +6,419 @@
 #include "config.h"
 #include "bracos.h"
 
-// ===================================
-// BIBOU - BRACOS ARTICULADOS
-// ===================================
+// BIBOU - CONTROLE DOS SERVOS
 
-// Manter em simulacao ate confirmar
-// os servos e as conexoes.
-static const bool SIMULAR_BRACOS = true;
+#ifndef BIBOU_SERVOS_FISICOS
+#define BIBOU_SERVOS_FISICOS 0
+#endif
 
-// PCA9685: endereco I2C padrao 0x40
-Adafruit_PWMServoDriver pca(0x40);
+static constexpr bool SIMULAR =
+    !BIBOU_SERVOS_FISICOS;
 
-// Canais previstos
-const uint8_t SERVO_ESQUERDO = 0;
-const uint8_t SERVO_DIREITO = 1;
+static Adafruit_PWMServoDriver pca(0x40);
+static TwoWire barramentoServos(1);
 
-// Valores iniciais de referencia.
-// Precisam de calibracao fisica.
-const int POSICAO_NEUTRA = 90;
+constexpr uint8_t SERVO_ESQUERDO = 0;
+constexpr uint8_t SERVO_DIREITO = 1;
+constexpr uint8_t SERVO_CABECA = 2;
 
-struct PassoBracos {
-  int esquerdo;
-  int direito;
-  unsigned long duracao;
+constexpr int ANGULO_MIN = 40;
+constexpr int ANGULO_MAX = 140;
+
+constexpr int PULSO_MIN = 1000;
+constexpr int PULSO_MAX = 2000;
+
+constexpr unsigned long INTERVALO = 20;
+
+struct ServoBibou {
+    uint8_t canal;
+    int atual;
+    int destino;
 };
 
-const PassoBracos ACENAR[] = {
-  {90, 90, 400},
-  {90, 55, 350},
-  {90, 110, 350},
-  {90, 55, 350},
-  {90, 90, 400}
+static ServoBibou servos[] = {
+    {SERVO_ESQUERDO, 90, 90},
+    {SERVO_DIREITO, 90, 90},
+    {SERVO_CABECA, 90, 90}
 };
 
-const PassoBracos LEVANTAR[] = {
-  {90, 90, 300},
-  {40, 140, 700}
-};
-
-const PassoBracos ABAIXAR[] = {
-  {90, 90, 500}
-};
-
-const PassoBracos ABRIR[] = {
-  {40, 140, 600}
-};
-
-const PassoBracos DANCAR[] = {
-  {60, 120, 300},
-  {120, 60, 300},
-  {50, 130, 300},
-  {130, 50, 300},
-  {90, 90, 400}
-};
-
+static bool pronto = false;
+static unsigned long ultimaAtualizacao = 0;
 static String acaoAtual = "parados";
 
-static const PassoBracos* sequencia = nullptr;
+// SEQUENCIAS DE MOVIMENTO
+
+struct Passo {
+    int esquerdo;
+    int direito;
+    int cabeca;
+    unsigned long duracao;
+};
+
+static const Passo ACENAR[] = {
+    {90, 90, 90, 400},
+    {90, 55, 90, 700},
+    {90, 110, 90, 700},
+    {90, 55, 90, 700},
+    {90, 90, 90, 700}
+};
+
+static const Passo LEVANTAR[] = {
+    {40, 140, 90, 1000}
+};
+
+static const Passo ABAIXAR[] = {
+    {90, 90, 90, 1000}
+};
+
+static const Passo ABRIR[] = {
+    {40, 140, 90, 1000}
+};
+
+static const Passo DANCAR[] = {
+    {60, 120, 70, 700},
+    {120, 60, 110, 900},
+    {50, 130, 70, 900},
+    {130, 50, 110, 900},
+    {90, 90, 90, 900}
+};
+
+static const Passo OLHAR_ESQUERDA[] = {
+    {90, 90, 50, 1000}
+};
+
+static const Passo OLHAR_DIREITA[] = {
+    {90, 90, 130, 1000}
+};
+
+static const Passo LEVANTAR_ESQUERDO[] = {
+    {40, 90, 90, 1000}
+};
+
+static const Passo LEVANTAR_DIREITO[] = {
+    {90, 140, 90, 1000}
+};
+
+static const Passo* sequencia = nullptr;
 static size_t quantidadePassos = 0;
 static size_t passoAtual = 0;
-
 static unsigned long inicioPasso = 0;
 static bool executando = false;
 
-// ===================================
-// MOVIMENTO LOGICO DOS SERVOS
-// ===================================
+// CONVERSAO DE ANGULO
 
-void posicionarBracos(int esquerdo, int direito) {
-
-  esquerdo = constrain(esquerdo, 0, 180);
-  direito = constrain(direito, 0, 180);
-
-  if (SIMULAR_BRACOS) {
-    Serial.print("Braco E: ");
-    Serial.print(esquerdo);
-    Serial.print(" | Braco D: ");
-    Serial.println(direito);
-    return;
-  }
-
-  // A conversao de angulo para PWM
-  // sera calibrada conforme os servos.
-  // Nenhum sinal fisico e enviado ainda.
+static int limitarAngulo(int angulo) {
+    return constrain(
+        angulo,
+        ANGULO_MIN,
+        ANGULO_MAX
+    );
 }
 
-// ===================================
-// INICIAR
-// ===================================
+static void escreverServo(
+    uint8_t canal,
+    int angulo
+) {
+    if (!pronto) return;
+
+    angulo = limitarAngulo(angulo);
+
+    if (SIMULAR) {
+        return;
+    }
+
+    int pulso = map(
+        angulo,
+        0, 180,
+        PULSO_MIN,
+        PULSO_MAX
+    );
+
+    pca.writeMicroseconds(canal, pulso);
+}
+
+// DEFINIR POSICOES
+
+void posicionarBracos(
+    int esquerdo,
+    int direito
+) {
+    servos[0].destino =
+        limitarAngulo(esquerdo);
+
+    servos[1].destino =
+        limitarAngulo(direito);
+}
+
+void posicionarCabeca(int angulo) {
+    servos[2].destino =
+        limitarAngulo(angulo);
+}
+
+// INICIALIZACAO
 
 void iniciarBracos() {
 
-  if (!SIMULAR_BRACOS) {
-    Wire.begin();
-    pca.begin();
-    pca.setPWMFreq(50);
-  }
+    pronto = false;
 
-  posicionarBracos(
-    POSICAO_NEUTRA,
-    POSICAO_NEUTRA
-  );
+    if (!SIMULAR) {
 
-  Serial.println("Bracos inicializados!");
+        barramentoServos.begin(
+            PinagemMontagem::PCA_SDA,
+            PinagemMontagem::PCA_SCL,
+            100000
+        );
+
+        barramentoServos.beginTransmission(0x40);
+
+        if (barramentoServos.endTransmission() != 0) {
+            Serial.println("[SERVOS] PCA9685 ausente");
+            return;
+        }
+
+        pca = Adafruit_PWMServoDriver(
+            0x40,
+            barramentoServos
+        );
+
+        if (!pca.begin()) {
+            Serial.println("[SERVOS] Falha no PCA9685");
+            return;
+        }
+
+        pca.setPWMFreq(50);
+    }
+
+    pronto = true;
+
+    for (auto &servo : servos) {
+        servo.atual = 90;
+        servo.destino = 90;
+
+        escreverServo(
+            servo.canal,
+            servo.atual
+        );
+    }
+
+    Serial.println(
+        SIMULAR
+        ? "[SERVOS] Simulacao ativa"
+        : "[SERVOS] PCA9685 inicializado"
+    );
 }
 
-// ===================================
-// PARAR
-// ===================================
+// PARAR MOVIMENTOS
 
 void pararBracos() {
-  executando = false;
-  sequencia = nullptr;
-  quantidadePassos = 0;
-  acaoAtual = "parados";
 
-  Serial.println("Sequencia dos bracos parada");
+    executando = false;
+    sequencia = nullptr;
+    quantidadePassos = 0;
+
+    for (auto &servo : servos) {
+        servo.destino = servo.atual;
+    }
+
+    acaoAtual = "parados";
+
+    Serial.println("[SERVOS] Movimento interrompido");
 }
 
-// ===================================
-// EXECUTAR SEQUENCIA
-// ===================================
+// SEQUENCIAS
 
-void iniciarSequencia(
-  const PassoBracos* passos,
-  size_t quantidade,
-  String nome
+static void aplicarPasso() {
+
+    const Passo &passo =
+        sequencia[passoAtual];
+
+    posicionarBracos(
+        passo.esquerdo,
+        passo.direito
+    );
+
+    posicionarCabeca(passo.cabeca);
+
+    Serial.println(obterStatusServos());
+}
+
+static void iniciarSequencia(
+    const Passo* passos,
+    size_t quantidade,
+    String nome
 ) {
 
-  sequencia = passos;
-  quantidadePassos = quantidade;
-  passoAtual = 0;
+    sequencia = passos;
+    quantidadePassos = quantidade;
+    passoAtual = 0;
 
-  acaoAtual = nome;
-  executando = true;
-  inicioPasso = millis();
+    acaoAtual = nome;
+    executando = true;
+    inicioPasso = millis();
 
-  posicionarBracos(
-    sequencia[0].esquerdo,
-    sequencia[0].direito
-  );
+    aplicarPasso();
 }
 
-// ===================================
+#define EXECUTAR(seq, nome) \
+    iniciarSequencia( \
+        seq, \
+        sizeof(seq) / sizeof(seq[0]), \
+        nome \
+    )
+
 // COMANDOS
-// ===================================
 
 bool executarAcaoBracos(String acao) {
 
-  acao.trim();
-  acao.toLowerCase();
+    acao.trim();
+    acao.toLowerCase();
 
-  if (acao == "parar") {
-    pararBracos();
+    if (acao == "parar") {
+        pararBracos();
+        return true;
+    }
+
+    if (!pronto) {
+        Serial.println("[SERVOS] Indisponiveis");
+        return false;
+    }
+
+    if (acao == "acenar") {
+        EXECUTAR(ACENAR, acao);
+    }
+    else if (acao == "levantar") {
+        EXECUTAR(LEVANTAR, acao);
+    }
+    else if (
+        acao == "abaixar" ||
+        acao == "centralizar"
+    ) {
+        EXECUTAR(ABAIXAR, acao);
+    }
+    else if (acao == "abrir") {
+        EXECUTAR(ABRIR, acao);
+    }
+    else if (acao == "dancar") {
+        EXECUTAR(DANCAR, acao);
+    }
+    else if (acao == "olhar_esquerda") {
+        EXECUTAR(OLHAR_ESQUERDA, acao);
+    }
+    else if (acao == "olhar_direita") {
+        EXECUTAR(OLHAR_DIREITA, acao);
+    }
+    else if (acao == "levantar_esquerdo") {
+        EXECUTAR(LEVANTAR_ESQUERDO, acao);
+    }
+    else if (acao == "levantar_direito") {
+        EXECUTAR(LEVANTAR_DIREITO, acao);
+    }
+    else {
+        return false;
+    }
+
     return true;
-  }
-
-  if (acao == "acenar") {
-    iniciarSequencia(
-      ACENAR,
-      sizeof(ACENAR) / sizeof(ACENAR[0]),
-      "acenar"
-    );
-  }
-
-  else if (acao == "levantar") {
-    iniciarSequencia(
-      LEVANTAR,
-      sizeof(LEVANTAR) / sizeof(LEVANTAR[0]),
-      "levantar"
-    );
-  }
-
-  else if (acao == "abaixar") {
-    iniciarSequencia(
-      ABAIXAR,
-      sizeof(ABAIXAR) / sizeof(ABAIXAR[0]),
-      "abaixar"
-    );
-  }
-
-  else if (acao == "abrir") {
-    iniciarSequencia(
-      ABRIR,
-      sizeof(ABRIR) / sizeof(ABRIR[0]),
-      "abrir"
-    );
-  }
-
-  else if (acao == "dancar") {
-    iniciarSequencia(
-      DANCAR,
-      sizeof(DANCAR) / sizeof(DANCAR[0]),
-      "dancar"
-    );
-  }
-
-  else {
-    return false;
-  }
-
-  return true;
 }
 
-// ===================================
-// ATUALIZAR ANIMACAO
-// ===================================
+// ATUALIZACAO SEM DELAY
 
 void atualizarBracos() {
 
-  if (!executando || sequencia == nullptr) {
-    return;
-  }
+    if (!pronto) return;
 
-  unsigned long agora = millis();
+    unsigned long agora = millis();
 
-  if (
-    agora - inicioPasso >=
-    sequencia[passoAtual].duracao
-  ) {
+    if (
+        agora - ultimaAtualizacao
+        >= INTERVALO
+    ) {
 
-    passoAtual++;
+        ultimaAtualizacao = agora;
 
-    if (passoAtual >= quantidadePassos) {
-      pararBracos();
-      return;
+        for (auto &servo : servos) {
+
+            if (servo.atual == servo.destino) {
+                continue;
+            }
+
+            int diferenca =
+                servo.destino - servo.atual;
+
+            servo.atual += constrain(
+                diferenca, -2, 2
+            );
+
+            escreverServo(
+                servo.canal,
+                servo.atual
+            );
+        }
     }
 
-    inicioPasso = agora;
+    if (!executando || sequencia == nullptr) {
+        return;
+    }
 
-    posicionarBracos(
-      sequencia[passoAtual].esquerdo,
-      sequencia[passoAtual].direito
-    );
-  }
+    bool chegaram = true;
+
+    for (auto &servo : servos) {
+        if (servo.atual != servo.destino) {
+            chegaram = false;
+        }
+    }
+
+    if (
+        chegaram &&
+        agora - inicioPasso >=
+        sequencia[passoAtual].duracao
+    ) {
+
+        passoAtual++;
+
+        if (passoAtual >= quantidadePassos) {
+
+            executando = false;
+            sequencia = nullptr;
+            acaoAtual = "parados";
+
+            Serial.println("[SERVOS] Acao concluida");
+            Serial.println(obterStatusServos());
+
+            return;
+        }
+
+        inicioPasso = agora;
+        aplicarPasso();
+    }
 }
 
-// ===================================
-// CONSULTAR ESTADO
-// ===================================
+// ESTADO
 
 String obterAcaoBracos() {
-  return acaoAtual;
+    return acaoAtual;
+}
+
+String obterStatusServos() {
+
+    String status = "[SERVOS] ";
+
+    status += "Esquerdo: ";
+    status += String(servos[0].atual);
+    status += " -> ";
+    status += String(servos[0].destino);
+
+    status += " | Direito: ";
+    status += String(servos[1].atual);
+    status += " -> ";
+    status += String(servos[1].destino);
+
+    status += " | Cabeca: ";
+    status += String(servos[2].atual);
+    status += " -> ";
+    status += String(servos[2].destino);
+
+    status += " | Acao: ";
+    status += acaoAtual;
+
+    return status;
 }

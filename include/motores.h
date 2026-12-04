@@ -15,4 +15,9 @@ void definirVelocidade(int velocidade);
 String obterMovimento();
 int obterVelocidade();
 
+int obterMotorEsquerdo();
+int obterMotorDireito();
+
+String obterStatusMotores();
+
 #endif

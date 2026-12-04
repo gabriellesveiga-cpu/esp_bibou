@@ -1,13 +1,20 @@
 
 #include <Arduino.h>
-#include <SPI.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_ILI9341.h>
 
 #include "config.h"
 #include "rostinho.h"
 
-#ifdef BIBOU_DIAGNOSTICO_USB
+#if defined(BIBOU_TELA_PARALELA_LENTA)
+#include "tela_paralela.h"
+
+static TelaParalela::BarramentoParaleloLento barramento;
+static Arduino_ILI9341 tela(
+  &barramento, LCD_RST, 1, false, ILI9341_TFTWIDTH, ILI9341_TFTHEIGHT,
+  0, 0, 0, 0, TelaParalela::INICIALIZACAO_ILI9341,
+  sizeof(TelaParalela::INICIALIZACAO_ILI9341)
+);
+static bool telaAtiva = false;
+#elif defined(BIBOU_DIAGNOSTICO_USB)
 #include <Arduino_GFX_Library.h>
 #include "pinagem_tft_paralela.h"
 
@@ -18,6 +25,10 @@ static Arduino_ESP32PAR8 barramento(
 static Arduino_ILI9341 tela(&barramento, LCD_RST, 1);
 static bool telaAtiva = false;
 #else
+#include <SPI.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_ILI9341.h>
+
 Adafruit_ILI9341 tela(TFT_CS, TFT_DC, TFT_RST);
 static const bool telaAtiva = !MODO_SIMULACAO;
 #endif
@@ -25,7 +36,7 @@ static const bool telaAtiva = !MODO_SIMULACAO;
 String expressaoAtual = "normal";
 
 unsigned long ultimaPiscada = 0;
-unsigned long fimPiscada = 0;
+unsigned long inicioPiscada = 0;
 
 bool piscando = false;
 
@@ -62,7 +73,12 @@ void desenharExpressao() {
     return;
   }
 
+#ifdef BIBOU_TELA_PARALELA_LENTA
+  // Abrange os olhos e a l?grima de todas as express?es.
+  tela.fillRect(65, 75, 190, 96, COR_FUNDO);
+#else
   tela.fillScreen(COR_FUNDO);
+#endif
 
   if (expressaoAtual == "normal") {
     desenharOlho(85, 85, 45, 70);
@@ -134,7 +150,18 @@ void desenharExpressao() {
 
 void iniciarRostinho() {
 
-#ifdef BIBOU_DIAGNOSTICO_USB
+#if defined(BIBOU_TELA_PARALELA_LENTA)
+  if (!telaAtiva) {
+    telaAtiva = tela.begin();
+    if (!telaAtiva) {
+      Serial.println("[TFT] FALHA ao iniciar o barramento paralelo lento.");
+      return;
+    }
+    tela.fillScreen(COR_FUNDO);
+    Serial.println("[TFT] Rostinho no barramento paralelo lento.");
+  }
+  ultimaPiscada = millis();
+#elif defined(BIBOU_DIAGNOSTICO_USB)
   telaAtiva = telaAtiva || tela.begin();
   Serial.println(telaAtiva
     ? "[TFT] Desenho enviado. Confira os olhos e a piscada na tela."
@@ -198,13 +225,13 @@ String obterExpressao() {
 // ===================================
 
 void atualizarRostinho() {
-#ifdef BIBOU_DIAGNOSTICO_USB
+#if defined(BIBOU_DIAGNOSTICO_USB) || defined(BIBOU_TELA_PARALELA_LENTA)
   if (!telaAtiva) return;
 #endif
 
   unsigned long agora = millis();
 
-  if (piscando && agora >= fimPiscada) {
+  if (piscando && agora - inicioPiscada >= DURACAO_PISCADA) {
     piscando = false;
     desenharExpressao();
   }
@@ -217,8 +244,6 @@ void atualizarRostinho() {
 
     piscando = true;
 
-    fimPiscada =
-      agora + DURACAO_PISCADA;
 
     ultimaPiscada = agora;
 
@@ -227,10 +252,16 @@ void atualizarRostinho() {
     }
 
     else {
+#ifdef BIBOU_TELA_PARALELA_LENTA
+      tela.fillRect(85, 85, 45, 70, COR_FUNDO);
+      tela.fillRect(190, 85, 45, 70, COR_FUNDO);
+#else
       tela.fillScreen(COR_FUNDO);
+#endif
 
       desenharOlho(85, 120, 45, 6);
       desenharOlho(190, 120, 45, 6);
     }
+    inicioPiscada = millis();
   }
 }
