@@ -17,6 +17,12 @@ static String motivoBloqueio = "nenhum";
 
 static const float DISTANCIA_MINIMA_CM = 15.0;
 
+static bool avanca(const String& movimento) {
+  return movimento == "frente" ||
+         (tb6612Armado() && (movimento.startsWith("frente_") || movimento.endsWith(":frente") ||
+                            movimento == "esquerdo" || movimento == "direito"));
+}
+
 void iniciarSeguranca() {
   emergencia = false;
   motivoBloqueio = "nenhum";
@@ -50,7 +56,7 @@ bool movimentoPermitido(String movimento) {
   }
 
   if (
-    movimento == "frente" &&
+    avanca(movimento) &&
     detectarObstaculo() &&
     obterDistancia() <= DISTANCIA_MINIMA_CM
   ) {
@@ -67,7 +73,9 @@ void ativarEmergencia() {
   emergencia = true;
   motivoBloqueio = "emergencia";
 
+  desarmarTB6612();
   pararMotores();
+  desarmarServosFisicos();
   pararBracos();
 
   Serial.println("EMERGENCIA ATIVADA!");
@@ -88,13 +96,14 @@ bool emergenciaAtiva() {
 void atualizarSeguranca() {
 
   if (emergencia || bateriaCritica() || estaCarregando()) {
+    desarmarTB6612();
     if (obterMovimento() != "parado") {
       pararMotores();
     }
   }
 
   if (
-    obterMovimento() == "frente" &&
+    avanca(obterMovimento()) &&
     detectarObstaculo() &&
     obterDistancia() <= DISTANCIA_MINIMA_CM
   ) {
@@ -104,10 +113,8 @@ void atualizarSeguranca() {
 
   // Se a conexao Wi-Fi cair, interrompe
   // qualquer movimento em andamento.
-  if (
-    !wifiEstaConectado() &&
-    obterMovimento() != "parado"
-  ) {
+  if (!wifiEstaConectado() && (tb6612Armado() || obterMovimento() != "parado")) {
+    desarmarTB6612();
     pararMotores();
     motivoBloqueio = "wifi desconectado";
   }

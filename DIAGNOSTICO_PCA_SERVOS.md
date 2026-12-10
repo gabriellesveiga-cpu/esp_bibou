@@ -4,7 +4,7 @@ O comando serial `diag:pca vcc-ok` inicia temporariamente o barramento I2C da mo
 
 O relatório inclui contadores ON/OFF e flags FULL_ON/FULL_OFF de cada canal. Ele mostra o estado encontrado no momento, sem presumir calibração ou afirmar que algum PWM corresponde a um ângulo mecânico. MODE1/MODE2/PRE_SCALE também são apresentados literalmente; não altere valores com base apenas neste relatório.
 
-O perfil `bancada_rosto_http` compila o controlador de braços junto do rosto e declara `BIBOU_SERVOS_FISICOS=0` explicitamente. Assim, mantém `SIMULAR=true`: o boot e `atualizarBracos()` não escrevem no PCA. O HTTP desse perfil continua aceitando somente comandos de rosto. Os comandos dos braços e cabeça permanecem disponíveis na simulação do BIBOU OS e no parser serial da integração, sem encaminhamento de movimentos físicos pelo endpoint de rosto.
+O perfil `bancada_rosto_http` inicia com os servos desarmados e preserva a simulação quando falta calibração aprovada. Com calibração aprovada, os comandos físicos são exclusivos da serial e exigem armamento e primeiro pulso explícitos. Desarme antes de usar `diag:pca vcc-ok`. O HTTP mantém os comandos de rosto e a comunicação com o BIBOU OS. Consulte [o procedimento supervisionado](TESTE_SERVOS_FISICOS.md).
 
 ## Verificações disponíveis
 

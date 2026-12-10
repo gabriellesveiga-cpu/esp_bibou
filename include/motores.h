@@ -6,6 +6,10 @@
 
 void iniciarMotores();
 bool armarTesteTB6612();
+bool tb6612Armado();
+bool armarTB6612Integrado();
+void desarmarTB6612();
+bool executarMovimentoFisicoTB6612(String comando);
 void atualizarMotores();
 
 bool executarMovimento(String comando);

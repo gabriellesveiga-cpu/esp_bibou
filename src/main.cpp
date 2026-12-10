@@ -27,9 +27,49 @@ void executarComando(String comando) {
 #endif
 
 #ifdef BIBOU_HTTP_SOMENTE_ROSTO
-  // O perfil de rosto segue com HTTP somente leitura/rosto; habilita apenas
-  // o diagnóstico serial read-only do PCA9685 para conferir os servos sem movê-los.
+#ifdef BIBOU_AUDIO_FISICO
+  if (comando == "diag:audio vcc-ok") {
+    Serial.println("[AUDIO] I2S reservado ao audio HTTP. Use o perfil dedicado para o teste de tom.");
+    return;
+  }
+#endif
+#ifdef BIBOU_TB6612_INTEGRADO
+  if (comando == "diag:tb6612 status") {
+    Serial.println(obterStatusMotores());
+    return;
+  }
+  if (comando == "diag:tb6612 desarmar") {
+    desarmarTB6612();
+    return;
+  }
+  if (comando == "diag:tb6612 vcc-ok") {
+    const bool armado = wifiEstaConectado() && movimentoPermitido("armar") && armarTB6612Integrado();
+    Serial.println(armado ? "[TB6612] Armado em standby." : "[TB6612] Bloqueado. Confira aprovacao, PCA e seguranca.");
+    return;
+  }
+  if (comando.startsWith("motor:fisico:")) {
+    const String movimento = comando.substring(sizeof("motor:fisico:") - 1);
+    if (movimento == "parar") {
+      pararMotores();
+    } else if (!wifiEstaConectado() || !movimentoPermitido(movimento) ||
+               !executarMovimentoFisicoTB6612(movimento)) {
+      Serial.println("[TB6612] Movimento fisico bloqueado.");
+    }
+    return;
+  }
+  // O armamento dos servos altera o prescaler global do PCA.
+  if (comando == "diag:servos vcc-ok" && !servosFisicosArmados()) {
+    desarmarTB6612();
+  }
+#endif
+  if (processarComandoServoSerial(comando, !emergenciaAtiva() && !bateriaCritica() && !estaCarregando())) {
+    return;
+  }
   if (comando == "diag:pca vcc-ok") {
+    if (servosFisicosArmados() || tb6612Armado()) {
+      Serial.println("[PCA9685] Desarme servos e motores antes do diagnostico.");
+      return;
+    }
     testarPeriferico(comando);
     return;
   }
@@ -144,6 +184,7 @@ void executarComando(String comando) {
 
   // CARREGAMENTO
   else if (comando == "carregar:iniciar") {
+    desarmarTB6612();
     pararMotores();
     definirCarregando(true);
   }
@@ -275,6 +316,9 @@ void loop() {
 
   atualizarRostinho();
   atualizarMotores();
+  if (servosFisicosArmados() && (emergenciaAtiva() || bateriaCritica() || estaCarregando())) {
+    desarmarServosFisicos();
+  }
   atualizarBracos();
   atualizarSensores();
   atualizarEnergia();

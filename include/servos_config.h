@@ -4,8 +4,13 @@
 #define BIBOU_SERVOS_FISICOS 0
 #endif
 
-#if BIBOU_SERVOS_FISICOS && __has_include("servos.local.h")
+#if (BIBOU_SERVOS_FISICOS || defined(BIBOU_SERVOS_SERIAIS)) && __has_include("servos.local.h")
 #include "servos.local.h"
+#endif
+
+#if defined(BIBOU_SERVOS_SERIAIS) && defined(BIBOU_SERVO_LIMITES_CONFIRMADOS) && BIBOU_SERVO_LIMITES_CONFIRMADOS == 1
+#undef BIBOU_SERVOS_FISICOS
+#define BIBOU_SERVOS_FISICOS 1
 #endif
 
 #ifndef BIBOU_SERVO_LIMITES_CONFIRMADOS
@@ -70,10 +75,25 @@ static constexpr LimitesServo LIMITES_SERVOS[] = {
 };
 
 #if BIBOU_SERVOS_FISICOS && BIBOU_SERVO_LIMITES_CONFIRMADOS
+#if !defined(BIBOU_SERVO_C0_INICIAL_GRAUS) || !defined(BIBOU_SERVO_C1_INICIAL_GRAUS) || !defined(BIBOU_SERVO_C2_INICIAL_GRAUS)
+#error "Preencha o angulo seguro do primeiro pulso para cada servo."
+#endif
+static constexpr int ANGULOS_INICIAIS_SERVOS[] = {
+  BIBOU_SERVO_C0_INICIAL_GRAUS, BIBOU_SERVO_C1_INICIAL_GRAUS, BIBOU_SERVO_C2_INICIAL_GRAUS
+};
+constexpr bool anguloInicialValido(int canal) {
+  return ANGULOS_INICIAIS_SERVOS[canal] >= LIMITES_SERVOS[canal].minGraus &&
+         ANGULOS_INICIAIS_SERVOS[canal] <= LIMITES_SERVOS[canal].maxGraus;
+}
+static_assert(anguloInicialValido(0) && anguloInicialValido(1) && anguloInicialValido(2),
+              "O primeiro pulso deve ficar dentro da faixa calibrada de cada servo.");
 static_assert(BIBOU_SERVO_C0_MIN_GRAUS >= 0 && BIBOU_SERVO_C0_MIN_GRAUS < BIBOU_SERVO_C0_MAX_GRAUS && BIBOU_SERVO_C0_MAX_GRAUS <= 180, "Limite angular invalido no canal 0.");
 static_assert(BIBOU_SERVO_C1_MIN_GRAUS >= 0 && BIBOU_SERVO_C1_MIN_GRAUS < BIBOU_SERVO_C1_MAX_GRAUS && BIBOU_SERVO_C1_MAX_GRAUS <= 180, "Limite angular invalido no canal 1.");
 static_assert(BIBOU_SERVO_C2_MIN_GRAUS >= 0 && BIBOU_SERVO_C2_MIN_GRAUS < BIBOU_SERVO_C2_MAX_GRAUS && BIBOU_SERVO_C2_MAX_GRAUS <= 180, "Limite angular invalido no canal 2.");
 static_assert(BIBOU_SERVO_C0_MIN_US > 0 && BIBOU_SERVO_C0_MIN_US < BIBOU_SERVO_C0_MAX_US && BIBOU_SERVO_C0_MAX_US < 20000, "Limite PWM invalido no canal 0.");
 static_assert(BIBOU_SERVO_C1_MIN_US > 0 && BIBOU_SERVO_C1_MIN_US < BIBOU_SERVO_C1_MAX_US && BIBOU_SERVO_C1_MAX_US < 20000, "Limite PWM invalido no canal 1.");
 static_assert(BIBOU_SERVO_C2_MIN_US > 0 && BIBOU_SERVO_C2_MIN_US < BIBOU_SERVO_C2_MAX_US && BIBOU_SERVO_C2_MAX_US < 20000, "Limite PWM invalido no canal 2.");
+#else
+// Sentinelas para o código compilado com a saída física bloqueada.
+static constexpr int ANGULOS_INICIAIS_SERVOS[] = {-1, -1, -1};
 #endif

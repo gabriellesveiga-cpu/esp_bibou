@@ -8,7 +8,9 @@ void iniciarBracos();
 void atualizarBracos();
 
 bool executarAcaoBracos(String acao);
-bool testarServoCanal(uint8_t canal, int angulo);
+bool processarComandoServoSerial(const String& comando, bool movimentoLiberado = true);
+bool servosFisicosArmados();
+void desarmarServosFisicos();
 void pararBracos();
 
 void posicionarBracos(int esquerdo, int direito);
