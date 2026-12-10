@@ -4,7 +4,11 @@
 #include <Wire.h>
 #include <driver/i2s.h>
 
-#if __has_include("microfone.local.h")
+#ifndef BIBOU_MICROFONE_FISICO
+#define BIBOU_MICROFONE_FISICO 0
+#endif
+
+#if BIBOU_MICROFONE_FISICO && __has_include("microfone.local.h")
 #include "microfone.local.h"
 #endif
 
@@ -31,17 +35,49 @@ void testarI2C(bool mpu) {
     leitura69 = Mpu::coletar(wire, 0x69, delay);
     Serial.println(obterDiagnosticoMpuJSON());
   } else {
-    uint8_t modo = 0;
-    if (Mpu::ler(wire, 0x40, 0, &modo, 1)) {
-      Serial.printf("[PCA9685] 0x40 respondeu, MODE1=0x%02X.\n", modo);
+    uint8_t modo1 = 0, modo2 = 0, prescale = 0;
+    if (!Mpu::ler(wire, 0x40, 0x00, &modo1, 1)) {
+      Serial.println("[PCA9685] Sem ACK ou falha lendo MODE1 em 0x40.");
     } else {
-      Serial.println("[PCA9685] Falha na leitura de MODE1.");
+      Serial.printf("[PCA9685] ACK 0x40; MODE1=0x%02X", modo1);
+      if (Mpu::ler(wire, 0x40, 0x01, &modo2, 1)) {
+        Serial.printf(", MODE2=0x%02X", modo2);
+      } else {
+        Serial.print(", MODE2=leitura_falhou");
+      }
+      if (Mpu::ler(wire, 0x40, 0xFE, &prescale, 1)) {
+        Serial.printf(", PRE_SCALE=0x%02X", prescale);
+      } else {
+        Serial.print(", PRE_SCALE=leitura_falhou");
+      }
+      Serial.println();
+
+      static const char* const nomesCanais[] = {"braco_esquerdo", "braco_direito", "cabeca"};
+      for (uint8_t canal = 0; canal < 3; ++canal) {
+        uint8_t led[4] = {};
+        const uint8_t registro = static_cast<uint8_t>(0x06 + canal * 4);
+        if (!Mpu::ler(wire, 0x40, registro, led, sizeof(led))) {
+          Serial.printf("[PCA9685] Canal %u: leitura LEDn falhou.\n", static_cast<unsigned int>(canal));
+          continue;
+        }
+        const uint16_t ligado = static_cast<uint16_t>(led[0] | ((led[1] & 0x0F) << 8));
+        const uint16_t desligado = static_cast<uint16_t>(led[2] | ((led[3] & 0x0F) << 8));
+        const bool ligadoTotal = (led[1] & 0x10) != 0;
+        const bool desligadoTotal = (led[3] & 0x10) != 0;
+        Serial.printf(
+          "[PCA9685] Canal %u (%s) LED=0x%02X..0x%02X ON=%u OFF=%u FULL_ON=%u FULL_OFF=%u\n",
+          static_cast<unsigned int>(canal), nomesCanais[canal], registro, static_cast<uint8_t>(registro + 3),
+          static_cast<unsigned int>(ligado), static_cast<unsigned int>(desligado),
+          ligadoTotal ? 1 : 0, desligadoTotal ? 1 : 0
+        );
+      }
+      Serial.println("[PCA9685] Diagnostico somente leitura: nenhum registrador foi escrito.");
     }
   }
   wire.end();
 }
 
-#ifdef BIBOU_MIC_BCLK
+#if BIBOU_MICROFONE_FISICO && defined(BIBOU_MIC_BCLK)
 bool pinoDisponivelParaMicrofone(int pino) {
   // Reserva a pinagem da montagem para uso simultaneo no firmware integrado.
   return pino == 1 || pino == 2 || pino == 41 || pino == 42;
@@ -51,6 +87,9 @@ bool pinoDisponivelParaMicrofone(int pino) {
 void testarAudio(bool entrada, int bclk, int ws, int dados,
                  i2s_channel_fmt_t canal = I2S_CHANNEL_FMT_ONLY_LEFT) {
   constexpr i2s_port_t porta = I2S_NUM_0;
+  Serial.printf("[I2S] inicio modo=%s taxa=16000Hz bits=%u bclk=%d ws=%d %s=%d\n",
+                entrada ? "RX" : "TX", entrada ? 32 : 16, bclk, ws,
+                entrada ? "dout" : "din", dados);
   i2s_config_t config = {};
   config.mode = static_cast<i2s_mode_t>(I2S_MODE_MASTER | (entrada ? I2S_MODE_RX : I2S_MODE_TX));
   config.sample_rate = 16000;
@@ -65,6 +104,7 @@ void testarAudio(bool entrada, int bclk, int ws, int dados,
     Serial.printf("[I2S] Falha ao instalar: %s\n", esp_err_to_name(erro));
     return;
   }
+  Serial.println("[I2S] driver_install=OK");
   i2s_pin_config_t pinos = {};
   pinos.mck_io_num = I2S_PIN_NO_CHANGE;
   pinos.bck_io_num = bclk;
@@ -72,6 +112,7 @@ void testarAudio(bool entrada, int bclk, int ws, int dados,
   pinos.data_out_num = entrada ? I2S_PIN_NO_CHANGE : dados;
   pinos.data_in_num = entrada ? dados : I2S_PIN_NO_CHANGE;
   erro = i2s_set_pin(porta, &pinos);
+  if (erro == ESP_OK) Serial.println("[I2S] set_pin=OK");
   uint32_t pico = 0;
   if (erro == ESP_OK && entrada) {
     int32_t amostras[128] = {};
@@ -85,6 +126,7 @@ void testarAudio(bool entrada, int bclk, int ws, int dados,
     }
   } else if (erro == ESP_OK) {
     int16_t amostras[128 * 2];
+    size_t totalEnviado = 0;
     for (size_t bloco = 0; bloco < 24 && erro == ESP_OK; ++bloco) {
       for (size_t i = 0; i < 128; ++i) {
         const int16_t tom = ((bloco * 128 + i) % 40 < 20) ? 400 : -400;
@@ -92,8 +134,12 @@ void testarAudio(bool entrada, int bclk, int ws, int dados,
       }
       size_t bytes = 0;
       erro = i2s_write(porta, amostras, sizeof(amostras), &bytes, pdMS_TO_TICKS(100));
+      totalEnviado += bytes;
       if (bytes != sizeof(amostras) && erro == ESP_OK) erro = ESP_ERR_TIMEOUT;
     }
+    Serial.printf("[I2S] escrita=%u/%u bytes erro=%s tom=400Hz pico_pcm=400/32768\n",
+                  static_cast<unsigned int>(totalEnviado),
+                  static_cast<unsigned int>(24 * sizeof(amostras)), esp_err_to_name(erro));
     if (erro == ESP_OK) delay(40);
   }
   i2s_driver_uninstall(porta);
@@ -120,7 +166,7 @@ void testarPeriferico(const String& comando) {
     testarAudio(false, PinagemMontagem::MAX98357A_BCLK,
                 PinagemMontagem::MAX98357A_LRC, PinagemMontagem::MAX98357A_DIN);
   } else if (comando == "diag:mic vcc-ok") {
-#ifdef BIBOU_MIC_BCLK
+#if BIBOU_MICROFONE_FISICO && defined(BIBOU_MIC_BCLK)
     if (!pinoDisponivelParaMicrofone(BIBOU_MIC_BCLK) ||
         !pinoDisponivelParaMicrofone(BIBOU_MIC_WS) ||
         !pinoDisponivelParaMicrofone(BIBOU_MIC_DOUT) ||
@@ -132,7 +178,7 @@ void testarPeriferico(const String& comando) {
     testarAudio(true, BIBOU_MIC_BCLK, BIBOU_MIC_WS, BIBOU_MIC_DOUT,
                 BIBOU_MIC_DIREITO ? I2S_CHANNEL_FMT_ONLY_RIGHT : I2S_CHANNEL_FMT_ONLY_LEFT);
 #else
-    Serial.println("[MIC] Bloqueado: modelo, pinos e canal pendentes.");
+    Serial.println("[MIC] Bloqueado nesta versao; a captura usa o microfone do computador.");
 #endif
   }
 }

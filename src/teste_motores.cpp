@@ -75,7 +75,8 @@ void setup() {
     Serial.println("BIBOU - TESTE MOTORES");
     Serial.println("Inicializacao em simulacao.");
 #ifdef BIBOU_BANCADA_TB6612
-    Serial.println("diag:tb6612 vcc-ok | esquerdo | direito");
+    Serial.println("diag:tb6612 vcc-ok arma em standby, sem movimento");
+    Serial.println("esquerdo:frente | esquerdo:tras | direito:frente | direito:tras | parar");
 #endif
     Serial.println("======================");
 

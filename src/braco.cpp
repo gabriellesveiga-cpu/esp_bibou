@@ -5,12 +5,9 @@
 
 #include "config.h"
 #include "bracos.h"
+#include "servos_config.h"
 
 // BIBOU - CONTROLE DOS SERVOS
-
-#ifndef BIBOU_SERVOS_FISICOS
-#define BIBOU_SERVOS_FISICOS 0
-#endif
 
 static constexpr bool SIMULAR =
     !BIBOU_SERVOS_FISICOS;
@@ -22,13 +19,8 @@ constexpr uint8_t SERVO_ESQUERDO = 0;
 constexpr uint8_t SERVO_DIREITO = 1;
 constexpr uint8_t SERVO_CABECA = 2;
 
-constexpr int ANGULO_MIN = 40;
-constexpr int ANGULO_MAX = 140;
-
-constexpr int PULSO_MIN = 1000;
-constexpr int PULSO_MAX = 2000;
-
 constexpr unsigned long INTERVALO = 20;
+constexpr int PASSO_GRAUS = 1;
 
 struct ServoBibou {
     uint8_t canal;
@@ -107,12 +99,9 @@ static bool executando = false;
 
 // CONVERSAO DE ANGULO
 
-static int limitarAngulo(int angulo) {
-    return constrain(
-        angulo,
-        ANGULO_MIN,
-        ANGULO_MAX
-    );
+static int limitarAngulo(uint8_t canal, int angulo) {
+    if (canal >= 3) return 90;
+    return constrain(angulo, LIMITES_SERVOS[canal].minGraus, LIMITES_SERVOS[canal].maxGraus);
 }
 
 static void escreverServo(
@@ -121,17 +110,21 @@ static void escreverServo(
 ) {
     if (!pronto) return;
 
-    angulo = limitarAngulo(angulo);
+    if (canal >= 3) return;
+    angulo = limitarAngulo(canal, angulo);
 
     if (SIMULAR) {
         return;
     }
 
+    if (!BIBOU_SERVO_LIMITES_CONFIRMADOS) return;
+
+    const LimitesServo& limite = LIMITES_SERVOS[canal];
+
     int pulso = map(
         angulo,
-        0, 180,
-        PULSO_MIN,
-        PULSO_MAX
+        limite.minGraus, limite.maxGraus,
+        limite.minMicros, limite.maxMicros
     );
 
     pca.writeMicroseconds(canal, pulso);
@@ -144,15 +137,42 @@ void posicionarBracos(
     int direito
 ) {
     servos[0].destino =
-        limitarAngulo(esquerdo);
+        limitarAngulo(SERVO_ESQUERDO, esquerdo);
 
     servos[1].destino =
-        limitarAngulo(direito);
+        limitarAngulo(SERVO_DIREITO, direito);
 }
 
 void posicionarCabeca(int angulo) {
     servos[2].destino =
-        limitarAngulo(angulo);
+        limitarAngulo(SERVO_CABECA, angulo);
+}
+
+bool testarServoCanal(uint8_t canal, int angulo) {
+    if (!pronto) {
+        Serial.println("[SERVOS] Inicialize somente apos conferencia supervisionada.");
+        return false;
+    }
+    if (canal >= 3) return false;
+    if (!BIBOU_SERVO_LIMITES_CONFIRMADOS) {
+        Serial.println("[SERVOS] Movimento bloqueado: falta calibracao local confirmada pelo professor.");
+        return false;
+    }
+    const LimitesServo& limite = LIMITES_SERVOS[canal];
+    if (angulo < limite.minGraus || angulo > limite.maxGraus) {
+        Serial.printf("[SERVOS] Canal %u bloqueado. Faixa aprovada: %d..%d graus.\n",
+                      canal, limite.minGraus, limite.maxGraus);
+        return false;
+    }
+
+    executando = false;
+    sequencia = nullptr;
+    quantidadePassos = 0;
+    for (auto& servo : servos) servo.destino = servo.atual;
+    servos[canal].destino = angulo;
+    acaoAtual = String("teste_canal_") + String(canal);
+    Serial.println(obterStatusServos());
+    return true;
 }
 
 // INICIALIZACAO
@@ -197,18 +217,15 @@ void iniciarBracos() {
     for (auto &servo : servos) {
         servo.atual = 90;
         servo.destino = 90;
-
-        escreverServo(
-            servo.canal,
-            servo.atual
-        );
     }
 
-    Serial.println(
-        SIMULAR
-        ? "[SERVOS] Simulacao ativa"
-        : "[SERVOS] PCA9685 inicializado"
-    );
+    if (SIMULAR) {
+        Serial.println("[SERVOS] Simulacao ativa");
+    } else if (!BIBOU_SERVO_LIMITES_CONFIRMADOS) {
+        Serial.println("[SERVOS] PCA9685 pronto, sem pulsos. Movimento bloqueado ate calibracao aprovada.");
+    } else {
+        Serial.println("[SERVOS] PCA9685 pronto, sem pulsos de inicializacao.");
+    }
 }
 
 // PARAR MOVIMENTOS
@@ -286,6 +303,11 @@ bool executarAcaoBracos(String acao) {
         return false;
     }
 
+    if (!SIMULAR) {
+        Serial.println("[SERVOS] Perfil fisico aceita apenas servo:canal0/1/2:<graus> e parar.");
+        return false;
+    }
+
     if (acao == "acenar") {
         EXECUTAR(ACENAR, acao);
     }
@@ -347,9 +369,7 @@ void atualizarBracos() {
             int diferenca =
                 servo.destino - servo.atual;
 
-            servo.atual += constrain(
-                diferenca, -2, 2
-            );
+            servo.atual += constrain(diferenca, -PASSO_GRAUS, PASSO_GRAUS);
 
             escreverServo(
                 servo.canal,

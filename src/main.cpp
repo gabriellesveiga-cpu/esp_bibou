@@ -26,6 +26,15 @@ void executarComando(String comando) {
   if (executarDiagnosticoUSB(comando)) return;
 #endif
 
+#ifdef BIBOU_HTTP_SOMENTE_ROSTO
+  // O perfil de rosto segue com HTTP somente leitura/rosto; habilita apenas
+  // o diagnóstico serial read-only do PCA9685 para conferir os servos sem movê-los.
+  if (comando == "diag:pca vcc-ok") {
+    testarPeriferico(comando);
+    return;
+  }
+#endif
+
   if (comando == "diag:status") {
     const String ip = obterIPBibou();
     Serial.println("{\"ip\":" + (ip.isEmpty() ? String("null") : "\"" + ip + "\"")
@@ -234,7 +243,11 @@ void setup() {
   Serial.println("    BIBOU ESP32-S3  ");
   Serial.println("====================");
 
-#if !defined(BIBOU_DIAGNOSTICO_USB) && !defined(BIBOU_TELA_PARALELA_LENTA)
+#if defined(BIBOU_HTTP_SOMENTE_ROSTO)
+  // O perfil aprovado de rosto/HTTP inicia a TFT sem depender do monitor USB.
+  // Servos, microfone e motores permanecem sob os bloqueios próprios do perfil.
+  iniciarRostinho();
+#elif !defined(BIBOU_DIAGNOSTICO_USB) && !defined(BIBOU_TELA_PARALELA_LENTA)
   iniciarRostinho();
 #endif
   iniciarMotores();

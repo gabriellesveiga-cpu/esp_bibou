@@ -1,21 +1,33 @@
 # Pinagem final do BIBOU
 
-Os números abaixo foram conferidos no código. A montagem, a revisão da placa e a alimentação permanecem pendentes de verificação em bancada.
+## Mapa instalado e mantido
 
-| Componente | Conexões registradas no código | Situação |
+| Componente | Conexoes registradas | Estado no firmware integrado |
 | --- | --- | --- |
-| ESP32-S3 | Perfil DevKitC-1, USB CDC a 115200, flash 16 MB e perfil sem PSRAM | O diagnóstico fornecido reportou 16 MiB de flash e PSRAM=0. Conferir a etiqueta do módulo e confirmar o boot após a validação supervisionada. Preservar GPIO19/20 para USB nativo. |
-| ILI9341 paralelo | CS 16, DC/RS 13, RST 15, WR 12, D0–D7 em 4–11 | Confirmar interface de 8 bits, RD e alimentação do módulo e do backlight. Inicialização por comando serial. |
-| ILI9341 SPI legado | CS 5, DC 2, RST 4, SCK 18, MOSI 23 | Mapa preservado e desabilitado. GPIO23 não existe no ESP32-S3. GPIO18 colide com SCL do MPU6050 e GPIO4/5 colidem com o mapa paralelo. |
-| MPU6050/MPU6500 | SDA 17, SCL 18, endereço 0x68 ou 0x69 | Conferir AD0, alimentação e pull-ups compatíveis com lógica de 3,3 V. O teste de bancada reportado encontrou WHO_AM_I 0x70 em 0x68, compatível com MPU6500. |
-| PCA9685 | SDA 39, SCL 40, endereço esperado 0x40 | Conferir endereço, alimentação lógica VCC e pull-ups. GPIO39/40 também são sinais JTAG externos. |
-| Três servos | PCA canais 0 esquerdo, 1 direito, 2 cabeça | Confirmar polaridade, fonte V+ separada com terra comum, corrente e curso mecânico. O teste físico inicializa os três em 90°. |
-| TB6612FNG | STBY, AIN1/2, BIN1/2, PWMA/B sem GPIO atribuído | Confirmar VCC, VM, terra comum e STBY mantido baixo por hardware enquanto a placa reinicia. Só depois criar o arquivo local de pinagem. |
-| Dois motores DC | Lado esquerdo em A e direito em B, conforme lógica do teste | Confirmar saídas AO1/AO2 e BO1/BO2 da placa, polaridade, corrente e alimentação, com rodas suspensas no ensaio. |
-| MAX98357A | DIN 14, BCLK 21, LRC/WS 47 | Conferir alimentação e configuração do módulo. Ligar o alto-falante aos dois terminais de saída do amplificador. Teste emite um tom curto sob comando serial. |
-| Microfone I2S | BCLK, WS, DOUT e seleção L/R pendentes | O teste espera um microfone PCM I2S, com slots de 32 bits. Confirmar modelo, alimentação, canal e GPIOs antes de configurar. O integrado reserva os pinos já usados pelos demais módulos. |
-| LED RGB da placa | Variante Arduino GPIO48, revisão v1.1 indicada no projeto GPIO38 | Conferir a revisão antes de gravar o ambiente opcional. |
+| ESP32-S3-WROOM-1 N16R8 | Flash 16 MB, PSRAM Octal 8 MB | PlatformIO usa `qio_opi`, flash 16 MB e particoes 16 MB. Confirmar no proximo boot que `ESP.getPsramSize()` reporta 8 MB. |
+| TFT ILI9341 paralelo | CS 16, DC/RS 13, RST 15, WR 12, D0-D7 em GPIO 4-11, RD mantido alto fora da ESP32 | Driver ILI9341 e reset aprovados. O perfil `bancada_rosto_http` inicializa a tela no boot sem monitor serial. |
+| MPU6500 | SDA 17, SCL 18, endereco 0x68 | Modelo e WHO_AM_I foram validados fisicamente. No perfil integrado, a leitura detalhada continua disponivel pelo diagnostico serial; leituras gerais exibidas no status seguem simuladas. |
+| PCA9685 | SDA 39, SCL 40, endereco 0x40; 0x70 pode ser ALLCALL | I2C validado. A leitura diagnostica de registradores permanece somente leitura e serial. |
+| Servos | PCA9685 canais 0 esquerdo, 1 direito, 2 cabeca | Comandos e sequencias existem em simulacao. Saidas fisicas continuam bloqueadas. |
+| MAX98357A | DIN 14, BCLK 21, WS/LRC 47 | Audio I2S por HTTP autenticado, preparado sob demanda. A reproducao fisica ainda requer teste supervisionado. |
+| Microfone fisico | Desativado | Captura continua no computador. |
+| TB6612FNG instalado | AIN1 1, AIN2 2, PWMA 38, BIN1 41, BIN2 42, PWMB 48, STBY 44 | Driver permanece bloqueado no firmware integrado. GPIO38/48 sao reservados por conflito com LED RGB/revisao da placa; GPIO44 conflita com RX/UART e e recusado pelo validador. GPIO41/42 podem substituir JTAG externo; USB nativo usa GPIO19/20. |
+| Motores DC | TB6612FNG canais A e B | Sem saidas fisicas no perfil integrado. O ensaio de bancada recusa a pinagem instalada em conflito. |
+| GPIO 33-37 | Nenhum componente do BIBOU | Reservados pela flash/PSRAM Octal do modulo N16R8. O validador tambem rejeita GPIO22-37. |
 
-Considere os GPIOs de boot/strapping, flash e PSRAM, USB, UART e JTAG ao aprovar um novo mapa. Compare qualquer pinagem local com todos os periféricos já conectados. O firmware integrado mantém os motores e os braços em simulação e tem diagnósticos seriais separados para a tela, o MPU, o PCA e o áudio. O microfone e o TB6612FNG continuam bloqueados sem configuração local.
+## Boot, USB e comunicacao
 
-Referências da placa e das funções de GPIO. [DevKitC-1 v1.1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html) · [GPIO do ESP32-S3](https://docs.espressif.com/projects/esp-idf/en/v5.3/esp32s3/api-reference/peripherals/gpio.html)
+O firmware inicia a TFT aprovada automaticamente no perfil HTTP de rosto. Wi-Fi usa credenciais locais em `include/wifi_config.local.h`, arquivo ignorado pelo Git; o fallback versionado fica vazio. O firmware ativa `WiFi.setAutoReconnect(true)` e tenta reconectar a cada 10 segundos. O servidor HTTP autenticado fica na porta 80 e atende status, expressoes de rosto e audio.
+
+O BIBOU OS apresenta no diagnostico os estados reportados pelo perfil: tela inicializada, audio habilitado sob demanda, MPU/PCA com diagnostico serial, sensores gerais simulados, microfone bloqueado e servos/motores bloqueados. USB/serial continua necessario para diagnosticos detalhados de MPU/PCA e para atualizacao do firmware, nao para iniciar rosto e Wi-Fi.
+
+## Protecoes e pendencias de bancada
+
+- Nao usar GPIO35, GPIO36 ou GPIO37 para qualquer sinal externo no N16R8.
+- Nao criar `include/tb6612.local.h` com a pinagem conectada. GPIO38/48 e 44 conflitam com sinais reservados; a funcao de armar o driver deve continuar recusando a configuracao.
+- Manter a alimentacao VM dos motores desligada. Validar pull-down fisico em STBY, alimentacao, GND comum, corrente e rodas suspensas antes de qualquer ensaio futuro.
+- Manter V+ dos servos desligado ate calibrar limites mecanicos, pulsos e fonte. O perfil final define `BIBOU_SERVOS_FISICOS=0`.
+- Testar o MAX98357A por voz real depois da gravacao e confirmar audibilidade, interrupcao e recuperacao de Wi-Fi.
+- Confirmar no boot `flash=16777216` e `PSRAM=8388608`; o diagnostico antigo com PSRAM=0 foi produzido com modo QSPI e nao confirma o SKU N16R8.
+
+O perfil HTTP integrado nao inicializa servos, motores ou microfone. Nenhum teste de software substitui a validacao eletrica ou mecanica supervisionada.

@@ -64,6 +64,13 @@ class ContratoTFTIntegrada(unittest.TestCase):
         self.assertIn('comando == "rosto:piscar"', main)
         self.assertIn('definirOlhar(comando.substring', main)
 
+    def test_perfil_http_de_rosto_inicializa_tela_no_boot_sem_serial(self):
+        main = (ROOT / "src" / "main.cpp").read_text(encoding="utf-8")
+        setup = main.split("void setup()", 1)[1].split("void loop()", 1)[0]
+        self.assertIn("#if defined(BIBOU_HTTP_SOMENTE_ROSTO)", setup)
+        self.assertIn("iniciarRostinho();", setup)
+        self.assertLess(setup.index("iniciarRostinho();"), setup.index("iniciarComunicacao();"))
+
 
 if __name__ == "__main__":
     unittest.main()

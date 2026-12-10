@@ -17,6 +17,13 @@ static constexpr int BIBOU_TB_PWMB = -1;
 
 static bool driverArmado = false;
 
+static bool pinoJaUsadoNaMontagem(int pino) {
+  // Sinais efetivamente ligados ao TFT paralelo, MPU, áudio, RGB e PCA9685.
+  // GPIO2 do mapa SPI legado só pode ser candidato no perfil paralelo atual.
+  return (pino >= 4 && pino <= 18) || pino == 21 || pino == 38 ||
+         pino == 39 || pino == 40 || pino == 47 || pino == 48;
+}
+
 static void escreverCanal(int in1, int in2, int canal, int valor) {
   ledcWrite(canal, 0);
   digitalWrite(in1, valor > 0);
@@ -45,7 +52,7 @@ bool armarTesteTB6612() {
     const int pino = pinos[i];
     if (pino < 0 || pino > 48 || pino == 0 || pino == 3 ||
         (pino >= 19 && pino <= 20) || (pino >= 22 && pino <= 37) ||
-        (pino >= 43 && pino <= 46) || pino == 38 || pino == 48) return false;
+        (pino >= 43 && pino <= 46) || pinoJaUsadoNaMontagem(pino)) return false;
     for (size_t j = 0; j < i; ++j) {
       if (pino == pinos[j]) return false;
     }
@@ -88,8 +95,22 @@ static void atualizarSaidas() {
   if (movimentoAtual == "frente" || movimentoAtual == "esquerda") motorDireito = velocidadeAtual;
   if (movimentoAtual == "tras" || movimentoAtual == "direita") motorDireito = -velocidadeAtual;
 #ifdef BIBOU_BANCADA_TB6612
-  if (movimentoAtual == "esquerdo") motorEsquerdo = velocidadeAtual;
-  if (movimentoAtual == "direito") motorDireito = velocidadeAtual;
+  if (movimentoAtual == "esquerdo" || movimentoAtual == "esquerdo:frente") motorEsquerdo = velocidadeAtual;
+  if (movimentoAtual == "esquerdo:tras") motorEsquerdo = -velocidadeAtual;
+  if (movimentoAtual == "direito" || movimentoAtual == "direito:frente") motorDireito = velocidadeAtual;
+  if (movimentoAtual == "direito:tras") motorDireito = -velocidadeAtual;
+  if (movimentoAtual == "frente_esquerda") {
+    motorEsquerdo = velocidadeAtual / 2; motorDireito = velocidadeAtual;
+  }
+  if (movimentoAtual == "frente_direita") {
+    motorEsquerdo = velocidadeAtual; motorDireito = velocidadeAtual / 2;
+  }
+  if (movimentoAtual == "tras_esquerda") {
+    motorEsquerdo = -velocidadeAtual / 2; motorDireito = -velocidadeAtual;
+  }
+  if (movimentoAtual == "tras_direita") {
+    motorEsquerdo = -velocidadeAtual; motorDireito = -velocidadeAtual / 2;
+  }
 #endif
 #ifdef BIBOU_BANCADA_TB6612
   aplicarDriver(motorEsquerdo, motorDireito);
@@ -159,6 +180,10 @@ bool executarMovimento(String comando) {
     comando == "direita"
 #ifdef BIBOU_BANCADA_TB6612
     || comando == "esquerdo" || comando == "direito"
+    || comando == "esquerdo:frente" || comando == "esquerdo:tras"
+    || comando == "direito:frente" || comando == "direito:tras"
+    || comando == "frente_esquerda" || comando == "frente_direita"
+    || comando == "tras_esquerda" || comando == "tras_direita"
 #endif
   ) {
     movimentoAtual = comando;

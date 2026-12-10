@@ -26,11 +26,11 @@ python -m platformio device monitor --port $porta --baud 115200 --eol LF
 | `teste_esp32s3` | `diag:boot` informa modelo, revisão, flash, PSRAM e heap. |
 | `teste_tela` | `diag:tft vcc-ok` inicia o ciclo vermelho, verde, azul, branco e preto. |
 | `teste_expressoes` | `diag:tft vcc-ok`, depois `rosto:normal`, `rosto:feliz`, `rosto:triste`, `rosto:surpreso`, `rosto:sono`, `rosto:bravo`, `rosto:esquerda`, `rosto:direita`. Confira desenho e piscada no modo normal. |
-| `teste_pca` | `diag:pca vcc-ok` lê MODE1 em 0x40. Use `diag:pca scan vcc-ok` para procurar outros endereços. Mantenha V+ dos servos desligado durante este teste. |
+| `teste_pca` | `diag:pca vcc-ok` lê MODE1, MODE2, PRE_SCALE e registradores LED dos canais 0–2 sem escrita; `diag:pca scan vcc-ok` procura endereços. Mantenha V+ dos servos desligado. Consulte [DIAGNOSTICO_PCA_SERVOS.md](DIAGNOSTICO_PCA_SERVOS.md). |
 | `teste_servos` | `status`, `acenar`, `centralizar`, `parar` exercitam a lógica em simulação. |
-| `teste_servos_fisicos` | Com curso e alimentação validados, `diag:servos vcc-ok` centraliza os três canais. `status`, `levantar_esquerdo`, `levantar_direito`, `olhar_esquerda`, `centralizar`, `parar` exercitam a montagem. `parar` interrompe a sequência e mantém a posição. |
+| `teste_servos_fisicos` | Boot sem I2C/pulsos. Consulte [TESTE_SERVOS_FISICOS.md](TESTE_SERVOS_FISICOS.md): após validação supervisionada, `diag:servos vcc-ok` inicializa o PCA sem pulsos; teste somente `servo:canal0/1/2:<graus_aprovados>` individualmente e pare com `servo:parar`. Sem limites locais aprovados, o movimento é bloqueado. |
 | `teste_motores` | `velocidade:20`, `frente`, `status`, `parar`. Sem comando novo, o movimento expira em 1 s. |
-| `teste_tb6612` | Após validar o mapa, com rodas suspensas e acesso ao corte de alimentação, `diag:tb6612 vcc-ok` arma em standby. Use `velocidade:20`, `esquerdo`, `parar`, `direito`, `parar`. Confira cada lado e a parada automática. Reinicie a placa para desarmar. |
+| `teste_tb6612` | Teste serial individual do canal A e B, somente depois da validacao supervisionada do mapa, da alteracao explicita do validador e da bancada. Com rodas suspensas e corte de alimentacao acessivel, `diag:tb6612 vcc-ok` arma em standby; depois use `velocidade:20`, `esquerdo:frente`, `parar`, `esquerdo:tras`, `parar`, `direito:frente`, `parar`, `direito:tras`, `parar`. O comando de movimento expira apos 1 s sem atualizacao. Nao envie comandos de movimento antes da aprovacao; a pinagem proposta em PINAGEM_FINAL.md nao foi aplicada.
 | `teste_mpu` | `diag:mpu vcc-ok` identifica MPU6050 ou MPU6500 e lê aceleração e giroscópio brutos em XYZ e temperatura do chip. Repita com orientação diferente e compare os eixos. |
 | `teste_max98357a` | `diag:audio vcc-ok` emite um tom curto. |
 | `teste_microfone` | `diag:mic vcc-ok` mede o pico de uma janela PCM ou informa bloqueio. Compare silêncio e som próximo. |

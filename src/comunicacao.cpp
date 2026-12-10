@@ -14,6 +14,7 @@
 #include "seguranca.h"
 #include "base_carregamento.h"
 #include "perifericos.h"
+#include "audio_wifi.h"
 
 // =====================================
 // BIBOU - COMUNICACAO COM BIBOU OS
@@ -25,6 +26,85 @@ static unsigned long ultimaTentativaWiFi = 0;
 static bool servidorIniciado = false;
 
 static const unsigned long INTERVALO_WIFI = 10000;
+
+#ifdef BIBOU_AUDIO_FISICO
+static bool audioBlocoAutorizado = false;
+static bool audioBlocoPreparado = false;
+static bool audioBlocoComErro = false;
+static bool audioBlocoCheio = false;
+static String audioBlocoSessao;
+static uint32_t audioBlocoSequencia = 0;
+static size_t audioBlocoTamanho = 0;
+static constexpr unsigned long TIMEOUT_CORPO_AUDIO_MS = 12000;
+
+static bool chaveAudioValida() {
+  const String chave = servidor.header("X-Bibou-Key");
+  return chave.length() && chave == CHAVE_API &&
+         chave != "SUA_CHAVE_PRIVADA_LONGA_E_ALEATORIA" &&
+         chave != "COLOQUE_UMA_CHAVE_LONGA_E_ALEATORIA";
+}
+
+static void receberBlocoAudio() {
+  HTTPRaw& bruto = servidor.raw();
+  if (bruto.status == RAW_START) {
+    servidor.client().setTimeout(TIMEOUT_CORPO_AUDIO_MS);
+    audioBlocoAutorizado = chaveAudioValida();
+    audioBlocoPreparado = audioBlocoComErro = audioBlocoCheio = false;
+    const int tamanhoDeclarado = servidor.clientContentLength();
+    audioBlocoTamanho = tamanhoDeclarado > 0 ? static_cast<size_t>(tamanhoDeclarado) : 0;
+    audioBlocoSessao = servidor.header("X-Bibou-Audio-Session");
+    const String sequencia = servidor.header("X-Bibou-Audio-Seq");
+    audioBlocoSequencia = sequencia.toInt();
+    if (!audioBlocoAutorizado) {
+      Serial.println("[AUDIO] etapa=autenticacao falha=chave_invalida");
+      return;
+    }
+    bool sequenciaNumerica = sequencia.length() > 0 && sequencia.length() <= 3;
+    for (unsigned int i = 0; i < sequencia.length(); ++i) {
+      if (sequencia[i] < '0' || sequencia[i] > '9') sequenciaNumerica = false;
+    }
+    if (!sequenciaNumerica || audioBlocoSequencia > 511 || !audioBlocoTamanho ||
+        audioBlocoTamanho > 8192 || (audioBlocoTamanho & 1)) {
+      audioBlocoComErro = true;
+      Serial.printf("[AUDIO] etapa=validacao_bloco falha=seq_ou_tamanho seq=%lu bytes=%u\n",
+                    static_cast<unsigned long>(audioBlocoSequencia), static_cast<unsigned int>(audioBlocoTamanho));
+      return;
+    }
+    audioBlocoPreparado = audioWifiPrepararBloco(audioBlocoSessao, audioBlocoSequencia, audioBlocoTamanho);
+    audioBlocoCheio = audioWifiBlocoBufferCheio();
+    if (audioBlocoCheio) {
+      Serial.printf("[AUDIO] etapa=buffer_pcm falha=buffer_sem_espaco seq=%lu bytes=%u\n",
+                    static_cast<unsigned long>(audioBlocoSequencia), static_cast<unsigned int>(audioBlocoTamanho));
+    } else if (audioBlocoPreparado) {
+      Serial.printf("[AUDIO] etapa=bloco_inicio seq=%lu bytes=%u declarado=%d\n",
+                    static_cast<unsigned long>(audioBlocoSequencia), static_cast<unsigned int>(audioBlocoTamanho),
+                    tamanhoDeclarado);
+    } else {
+      Serial.printf("[AUDIO] etapa=validacao_bloco falha=sessao_ou_sequencia_invalida seq=%lu bytes=%u\n",
+                    static_cast<unsigned long>(audioBlocoSequencia), static_cast<unsigned int>(audioBlocoTamanho));
+    }
+  } else if (bruto.status == RAW_WRITE) {
+    if (audioBlocoPreparado && !audioWifiEscreverBloco(bruto.buf, bruto.currentSize)) {
+      audioBlocoComErro = true;
+      Serial.printf("[AUDIO] etapa=recepcao_http falha=ringbuffer bytes=%u\n",
+                    static_cast<unsigned int>(bruto.currentSize));
+    }
+  } else if (bruto.status == RAW_END) {
+    if (audioBlocoPreparado && !audioBlocoComErro && !audioWifiConcluirBloco()) audioBlocoComErro = true;
+    if (audioBlocoComErro) Serial.printf("[AUDIO] etapa=recepcao_http falha=bloco_incompleto seq=%lu\n",
+                                        static_cast<unsigned long>(audioBlocoSequencia));
+    if (audioBlocoComErro && audioBlocoPreparado) audioWifiParar(audioBlocoSessao);
+    audioWifiAbortarBloco();
+  } else if (bruto.status == RAW_ABORTED) {
+    Serial.printf("[AUDIO] etapa=recepcao_http falha=cliente_abortou seq=%lu recebido=%u esperado=%u estado=%s\n",
+                  static_cast<unsigned long>(audioBlocoSequencia), static_cast<unsigned int>(bruto.totalSize),
+                  static_cast<unsigned int>(audioBlocoTamanho), audioBlocoPreparado ? "preparado" : "recusado");
+    if (audioBlocoPreparado) audioWifiParar(audioBlocoSessao);
+    audioWifiAbortarBloco();
+    audioBlocoComErro = true;
+  }
+}
+#endif
 
 // Funcao definida no main.cpp
 extern void executarComando(String comando);
@@ -181,6 +261,20 @@ String gerarStatusJSON() {
   json += campoBool("rosto_inicializado", rostoInicializado()) + ",";
 #ifdef BIBOU_HTTP_SOMENTE_ROSTO
   json += campoBool("http_somente_rosto", true) + ",";
+  json += "\"componentes_fisicos\":{";
+  json += campoTexto("tela", rostoInicializado() ? "operacional" : "nao_inicializada") + ",";
+#ifdef BIBOU_AUDIO_FISICO
+  json += campoTexto("audio", "habilitado_sob_demanda") + ",";
+#else
+  json += campoTexto("audio", "bloqueado") + ",";
+#endif
+  json += campoTexto("mpu6500", "leitura_apenas_serial") + ",";
+  json += campoTexto("pca9685", "leitura_apenas_serial") + ",";
+  json += campoTexto("sensores_gerais", "simulados") + ",";
+  json += campoTexto("servos", "bloqueados") + ",";
+  json += campoTexto("motores", "bloqueados") + ",";
+  json += campoTexto("microfone", "bloqueado");
+  json += "},";
 #endif
 
   // MOTORES
@@ -348,11 +442,14 @@ bool comandoPermitido(String comando) {
 void configurarRotas() {
 
   const char* headers[] = {
-    "X-Bibou-Key",
-    "Origin"
+    "X-Bibou-Key", "Origin",
+#ifdef BIBOU_AUDIO_FISICO
+    "X-Bibou-Audio-Session", "X-Bibou-Audio-Seq", "X-Bibou-Audio-Rate",
+    "X-Bibou-Audio-Bytes", "X-Bibou-Audio-Volume"
+#endif
   };
 
-  servidor.collectHeaders(headers, 2);
+  servidor.collectHeaders(headers, sizeof(headers) / sizeof(headers[0]));
 
   // Teste de conexao
   servidor.on("/ping", HTTP_GET, []() {
@@ -385,6 +482,62 @@ void configurarRotas() {
       gerarStatusJSON()
     );
   });
+
+#ifdef BIBOU_AUDIO_FISICO
+  servidor.on("/audio/iniciar", HTTP_POST, []() {
+    if (!verificarAcesso()) return;
+    const String sessao = servidor.header("X-Bibou-Audio-Session");
+    const String taxa = servidor.header("X-Bibou-Audio-Rate");
+    const String bytes = servidor.header("X-Bibou-Audio-Bytes");
+    const String volume = servidor.header("X-Bibou-Audio-Volume");
+    if (!taxa.length() || !bytes.length() || !volume.length() ||
+        !audioWifiIniciar(sessao, taxa.toInt(), bytes.toInt(), volume.toFloat())) {
+      servidor.send(409, "application/json", audioWifiStatus());
+      return;
+    }
+    servidor.send(200, "application/json", "{\"ok\":true}");
+  });
+
+  servidor.on("/audio/bloco", HTTP_POST,
+    []() {
+      if (!chaveAudioValida()) {
+        servidor.send(401, "application/json", "{\"erro\":\"Nao autorizado\"}");
+      } else if (audioBlocoCheio) {
+        servidor.send(429, "application/json", audioWifiStatus());
+      } else if (!audioBlocoPreparado || audioBlocoComErro) {
+        servidor.send(400, "application/json",
+                      "{\"estado\":\"falha\",\"etapa\":\"recepcao_http\",\"detalhe\":\"bloco_pcm_incompleto_ou_invalido\"}");
+      } else {
+        servidor.send(200, "application/json", "{\"ok\":true}");
+      }
+    },
+    receberBlocoAudio
+  );
+
+  servidor.on("/audio/finalizar", HTTP_POST, []() {
+    if (!verificarAcesso()) return;
+    if (!audioWifiFinalizar(servidor.header("X-Bibou-Audio-Session"))) {
+      servidor.send(409, "application/json", "{\"erro\":\"Audio incompleto ou sessao invalida\"}");
+      return;
+    }
+    servidor.send(200, "application/json", "{\"ok\":true}");
+  });
+
+  servidor.on("/audio/status", HTTP_GET, []() {
+    if (!verificarAcesso()) return;
+    servidor.send(200, "application/json", audioWifiStatus());
+  });
+
+  servidor.on("/audio/parar", HTTP_POST, []() {
+    if (!verificarAcesso()) return;
+    const String sessao = servidor.header("X-Bibou-Audio-Session");
+    if (!audioWifiParar(sessao)) {
+      servidor.send(409, "application/json", "{\"erro\":\"Sessao de audio invalida\"}");
+      return;
+    }
+    servidor.send(200, "application/json", "{\"ok\":true}");
+  });
+#endif
 
   // Enviar comando
   servidor.on("/comando", HTTP_POST, []() {
