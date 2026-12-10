@@ -163,11 +163,14 @@ void iniciarBracos() {
 
     if (!SIMULAR) {
 
-        barramentoServos.begin(
+        if (!barramentoServos.begin(
             PinagemMontagem::PCA_SDA,
             PinagemMontagem::PCA_SCL,
             100000
-        );
+        )) {
+            Serial.println("[SERVOS] Falha no barramento I2C");
+            return;
+        }
 
         barramentoServos.beginTransmission(0x40);
 

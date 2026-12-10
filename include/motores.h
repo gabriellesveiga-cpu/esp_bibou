@@ -5,6 +5,7 @@
 #include <Arduino.h>
 
 void iniciarMotores();
+bool armarTesteTB6612();
 void atualizarMotores();
 
 bool executarMovimento(String comando);

@@ -15,6 +15,14 @@ void processarComando(String comando) {
 
     Serial.println("Recebido: [" + comando + "]");
 
+#ifdef BIBOU_BANCADA_TB6612
+    if (comando == "diag:tb6612 vcc-ok") {
+        Serial.println(armarTesteTB6612() ? "Driver armado em standby." :
+                       "Bloqueado: pinagem local ausente ou invalida.");
+        return;
+    }
+#endif
+
     if (comando == "status") {
         Serial.println(obterStatusMotores());
         return;
@@ -65,7 +73,10 @@ void setup() {
 
     Serial.println("======================");
     Serial.println("BIBOU - TESTE MOTORES");
-    Serial.println("MODO SIMULACAO");
+    Serial.println("Inicializacao em simulacao.");
+#ifdef BIBOU_BANCADA_TB6612
+    Serial.println("diag:tb6612 vcc-ok | esquerdo | direito");
+#endif
     Serial.println("======================");
 
     Serial.println("Comandos:");
@@ -82,7 +93,7 @@ void loop() {
 
     atualizarMotores();
 
-    while (Serial.available()) {
+    for (unsigned int lidos = 0; lidos < 64 && Serial.available(); ++lidos) {
 
         char c = Serial.read();
 

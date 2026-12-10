@@ -11,6 +11,7 @@
 #include "seguranca.h"
 #include "base_carregamento.h"
 #include "diagnostico.h"
+#include "perifericos.h"
 
 // ===================================
 // BIBOU - COMANDOS
@@ -25,6 +26,26 @@ void executarComando(String comando) {
   if (executarDiagnosticoUSB(comando)) return;
 #endif
 
+  if (comando == "diag:status") {
+    const String ip = obterIPBibou();
+    Serial.println("{\"ip\":" + (ip.isEmpty() ? String("null") : "\"" + ip + "\"")
+                   + ",\"imu\":" + obterDiagnosticoMpuJSON() + "}");
+    return;
+  }
+
+#if !defined(BIBOU_DIAGNOSTICO_USB) && !defined(BIBOU_WIFI_SEM_HTTP) && !defined(BIBOU_HTTP_SOMENTE_LEITURA)
+  if (comando == "diag:mpu vcc-ok" || comando == "diag:pca vcc-ok" ||
+      comando == "diag:audio vcc-ok" || comando == "diag:mic vcc-ok") {
+    testarPeriferico(comando);
+    return;
+  }
+#ifdef BIBOU_TELA_PARALELA_LENTA
+  if (comando == "diag:tft vcc-ok") {
+    iniciarRostinho();
+    return;
+  }
+#endif
+#endif
   // EMERGENCIA
   if (comando == "emergencia") {
     ativarEmergencia();
@@ -38,7 +59,13 @@ void executarComando(String comando) {
 
   // ROSTO
   if (comando.startsWith("rosto:")) {
-    definirExpressao(comando.substring(6));
+    if (comando.startsWith("rosto:olhar:")) {
+      definirOlhar(comando.substring(sizeof("rosto:olhar:") - 1));
+    } else if (comando == "rosto:piscar") {
+      piscarRostinho();
+    } else {
+      definirExpressao(comando.substring(6));
+    }
   }
 
   // MOTORES
@@ -207,7 +234,7 @@ void setup() {
   Serial.println("    BIBOU ESP32-S3  ");
   Serial.println("====================");
 
-#ifndef BIBOU_DIAGNOSTICO_USB
+#if !defined(BIBOU_DIAGNOSTICO_USB) && !defined(BIBOU_TELA_PARALELA_LENTA)
   iniciarRostinho();
 #endif
   iniciarMotores();
@@ -219,7 +246,6 @@ void setup() {
   iniciarDiagnostico();
 #ifdef BIBOU_DIAGNOSTICO_USB
   executarDiagnosticoUSB("diag:boot");
-  if (DIAGNOSTICO_SO_BOOT_E_TFT) executarDiagnosticoUSB("diag:tft");
   executarDiagnosticoUSB("diag:ajuda");
 #else
   iniciarComunicacao();

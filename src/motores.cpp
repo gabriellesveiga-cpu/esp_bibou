@@ -2,6 +2,74 @@
 #include <Arduino.h>
 #include "motores.h"
 
+#ifdef BIBOU_BANCADA_TB6612
+#if __has_include("tb6612.local.h")
+#include "tb6612.local.h"
+#else
+static constexpr int BIBOU_TB_STBY = -1;
+static constexpr int BIBOU_TB_AIN1 = -1;
+static constexpr int BIBOU_TB_AIN2 = -1;
+static constexpr int BIBOU_TB_PWMA = -1;
+static constexpr int BIBOU_TB_BIN1 = -1;
+static constexpr int BIBOU_TB_BIN2 = -1;
+static constexpr int BIBOU_TB_PWMB = -1;
+#endif
+
+static bool driverArmado = false;
+
+static void escreverCanal(int in1, int in2, int canal, int valor) {
+  ledcWrite(canal, 0);
+  digitalWrite(in1, valor > 0);
+  digitalWrite(in2, valor < 0);
+  ledcWrite(canal, abs(valor) * 255 / 100);
+}
+
+static void aplicarDriver(int esquerdo, int direito) {
+  if (!driverArmado) return;
+  digitalWrite(BIBOU_TB_STBY, LOW);
+  escreverCanal(BIBOU_TB_AIN1, BIBOU_TB_AIN2, 0, esquerdo);
+  escreverCanal(BIBOU_TB_BIN1, BIBOU_TB_BIN2, 1, direito);
+  digitalWrite(BIBOU_TB_STBY, esquerdo != 0 || direito != 0);
+}
+#endif
+
+bool armarTesteTB6612() {
+#ifdef BIBOU_BANCADA_TB6612
+  if (driverArmado) {
+    pararMotores();
+    return true;
+  }
+  const int pinos[] = {BIBOU_TB_STBY, BIBOU_TB_AIN1, BIBOU_TB_AIN2, BIBOU_TB_PWMA,
+                       BIBOU_TB_BIN1, BIBOU_TB_BIN2, BIBOU_TB_PWMB};
+  for (size_t i = 0; i < sizeof(pinos) / sizeof(pinos[0]); ++i) {
+    const int pino = pinos[i];
+    if (pino < 0 || pino > 48 || pino == 0 || pino == 3 ||
+        (pino >= 19 && pino <= 20) || (pino >= 22 && pino <= 37) ||
+        (pino >= 43 && pino <= 46) || pino == 38 || pino == 48) return false;
+    for (size_t j = 0; j < i; ++j) {
+      if (pino == pinos[j]) return false;
+    }
+  }
+  digitalWrite(BIBOU_TB_STBY, LOW);
+  pinMode(BIBOU_TB_STBY, OUTPUT);
+  for (int pino : {BIBOU_TB_AIN1, BIBOU_TB_AIN2, BIBOU_TB_BIN1, BIBOU_TB_BIN2}) {
+    digitalWrite(pino, LOW);
+    pinMode(pino, OUTPUT);
+  }
+  if (!ledcSetup(0, 1000, 8) || !ledcSetup(1, 1000, 8)) return false;
+  ledcWrite(0, 0);
+  ledcWrite(1, 0);
+  ledcAttachPin(BIBOU_TB_PWMA, 0);
+  ledcAttachPin(BIBOU_TB_PWMB, 1);
+  driverArmado = true;
+  pararMotores();
+  definirVelocidade(20);
+  return true;
+#else
+  return false;
+#endif
+}
+
 // ====================================
 // BIBOU - CONTROLE DE MOTORES
 // Versao logica / simulada
@@ -9,6 +77,24 @@
 
 static String movimentoAtual = "parado";
 static int velocidadeAtual = 50;
+static int motorEsquerdo = 0;
+static int motorDireito = 0;
+
+static void atualizarSaidas() {
+  motorEsquerdo = 0;
+  motorDireito = 0;
+  if (movimentoAtual == "frente" || movimentoAtual == "direita") motorEsquerdo = velocidadeAtual;
+  if (movimentoAtual == "tras" || movimentoAtual == "esquerda") motorEsquerdo = -velocidadeAtual;
+  if (movimentoAtual == "frente" || movimentoAtual == "esquerda") motorDireito = velocidadeAtual;
+  if (movimentoAtual == "tras" || movimentoAtual == "direita") motorDireito = -velocidadeAtual;
+#ifdef BIBOU_BANCADA_TB6612
+  if (movimentoAtual == "esquerdo") motorEsquerdo = velocidadeAtual;
+  if (movimentoAtual == "direito") motorDireito = velocidadeAtual;
+#endif
+#ifdef BIBOU_BANCADA_TB6612
+  aplicarDriver(motorEsquerdo, motorDireito);
+#endif
+}
 
 // Tempo maximo sem novo comando
 static const unsigned long TEMPO_SEGURANCA = 1000;
@@ -23,6 +109,7 @@ void iniciarMotores() {
   movimentoAtual = "parado";
   velocidadeAtual = 50;
   ultimoComando = millis();
+  atualizarSaidas();
 
   Serial.println("Motores inicializados (simulacao)");
 }
@@ -34,8 +121,7 @@ void iniciarMotores() {
 void pararMotores() {
   movimentoAtual = "parado";
 
-  // Futuramente: desligar os canais
-  // do driver de motores.
+  atualizarSaidas();
 
   Serial.println("BIBOU: motores parados");
 }
@@ -46,6 +132,7 @@ void pararMotores() {
 
 void definirVelocidade(int velocidade) {
   velocidadeAtual = constrain(velocidade, 0, 100);
+  atualizarSaidas();
 
   Serial.print("Velocidade configurada: ");
   Serial.print(velocidadeAtual);
@@ -70,9 +157,13 @@ bool executarMovimento(String comando) {
     comando == "tras" ||
     comando == "esquerda" ||
     comando == "direita"
+#ifdef BIBOU_BANCADA_TB6612
+    || comando == "esquerdo" || comando == "direito"
+#endif
   ) {
     movimentoAtual = comando;
     ultimoComando = millis();
+    atualizarSaidas();
 
     Serial.println("Movimento: " + movimentoAtual);
     return true;
@@ -108,3 +199,20 @@ int obterVelocidade() {
   return velocidadeAtual;
 }
 
+
+int obterMotorEsquerdo() {
+  return motorEsquerdo;
+}
+
+int obterMotorDireito() {
+  return motorDireito;
+}
+
+String obterStatusMotores() {
+  String modo = "simulacao";
+#ifdef BIBOU_BANCADA_TB6612
+  if (driverArmado) modo = "driver armado";
+#endif
+  return "Modo: " + modo + " | Movimento: " + movimentoAtual
+    + " | Esquerdo: " + String(motorEsquerdo) + "% | Direito: " + String(motorDireito) + "%";
+}

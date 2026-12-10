@@ -16,6 +16,16 @@ void processarComando(String comando) {
     Serial.println();
     Serial.println("Recebido: [" + comando + "]");
 
+#if BIBOU_SERVOS_FISICOS
+    if (comando == "diag:servos vcc-ok") {
+        static bool tentativa = false;
+        if (!tentativa) {
+            tentativa = true;
+            iniciarBracos();
+        }
+        return;
+    }
+#endif
     if (comando == "status") {
         Serial.println(obterStatusServos());
     }
@@ -33,7 +43,11 @@ void setup() {
 
     delay(1500);
 
+#if BIBOU_SERVOS_FISICOS
+    Serial.println("[SERVOS] Confirme a montagem antes de diag:servos vcc-ok.");
+#else
     iniciarBracos();
+#endif
 
     Serial.println();
     Serial.println("========================");

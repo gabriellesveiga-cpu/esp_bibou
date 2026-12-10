@@ -12,6 +12,13 @@ static constexpr uint8_t PINOS_DADOS[] = {
 };
 static constexpr unsigned int TEMPO_BARRAMENTO_US = 1;
 
+// O perfil validado mantém o controlador em reset antes de Arduino_GFX
+// configurar o barramento e iniciar a sequência específica do ILI9341.
+inline void manterResetBaixo() {
+  pinMode(LCD_RST, OUTPUT);
+  digitalWrite(LCD_RST, LOW);
+}
+
 class BarramentoParaleloLento final : public Arduino_DataBus {
 public:
   bool begin(int32_t, int8_t) override {
@@ -115,6 +122,28 @@ static constexpr uint8_t INICIALIZACAO_ILI9341[] = {
   BEGIN_WRITE,
   WRITE_COMMAND_8, ILI9341_DISPON,
   END_WRITE
+};
+
+class PainelILI9341 final : public Arduino_ILI9341 {
+public:
+  explicit PainelILI9341(BarramentoParaleloLento& barramento)
+      : Arduino_ILI9341(&barramento, LCD_RST, 1), barramento(barramento) {}
+
+protected:
+  void tftInit() override {
+    pinMode(LCD_RST, OUTPUT);
+    digitalWrite(LCD_RST, HIGH);
+    delay(100);
+    digitalWrite(LCD_RST, LOW);
+    delay(150);
+    digitalWrite(LCD_RST, HIGH);
+    delay(150);
+    barramento.batchOperation(INICIALIZACAO_ILI9341, sizeof(INICIALIZACAO_ILI9341));
+    invertDisplay(false);
+  }
+
+private:
+  BarramentoParaleloLento& barramento;
 };
 
 }  // namespace TelaParalela

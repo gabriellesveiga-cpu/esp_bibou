@@ -1,12 +1,9 @@
+#pragma once
 
-#ifndef WIFI_CONFIG_H
-#define WIFI_CONFIG_H
-
-// INTERNET COMPARTILHADA DO CELULAR
-#define WIFI_CELULAR "IPHONE"
-#define SENHA_CELULAR "12345678"
-
-// CHAVE DE ACESSO DO BIBOU
-#define CHAVE_API "PALAVRACHAVE3021"
-
+#if __has_include("wifi_config.local.h")
+#include "wifi_config.local.h"
+#else
+#define WIFI_CELULAR ""
+#define SENHA_CELULAR ""
+#define CHAVE_API ""
 #endif

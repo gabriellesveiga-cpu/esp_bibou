@@ -3,3 +3,10 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# Configuracao e artefatos locais
+*.local.h
+.env
+.env.*
+*.log
+__pycache__/

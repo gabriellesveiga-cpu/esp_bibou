@@ -1,26 +1,28 @@
 
 #include <Arduino.h>
 #include <Wire.h>
+#include "config.h"
+#include "perifericos.h"
 
 void setup() {
     Serial.begin(115200);
-    delay(1500);
-
-    Wire.begin(39, 40);
-    Wire.setClock(100000);
-
-    Serial.println("Scanner I2C BIBOU");
+    Serial.setTimeout(50);
 }
 
-void loop() {
+static void procurarDispositivos() {
+    if (!Wire1.begin(PinagemMontagem::PCA_SDA, PinagemMontagem::PCA_SCL, 100000)) {
+        Serial.println("Falha ao iniciar o barramento I2C.");
+        return;
+    }
+    Wire1.setTimeOut(25);
     int encontrados = 0;
 
     Serial.println("Procurando dispositivos...");
 
     for (int endereco = 1; endereco < 127; endereco++) {
-        Wire.beginTransmission(endereco);
+        Wire1.beginTransmission(endereco);
 
-        if (Wire.endTransmission() == 0) {
+        if (Wire1.endTransmission() == 0) {
             Serial.printf(
                 "Dispositivo encontrado: 0x%02X\n",
                 endereco
@@ -34,5 +36,13 @@ void loop() {
         Serial.println("Nenhum dispositivo encontrado.");
     }
 
-    delay(3000);
+    Wire1.end();
+}
+
+void loop() {
+    if (!Serial.available()) return;
+    String comando = Serial.readStringUntil('\n');
+    comando.trim();
+    if (comando == "diag:pca scan vcc-ok") procurarDispositivos();
+    if (comando == "diag:pca vcc-ok") testarPeriferico(comando);
 }

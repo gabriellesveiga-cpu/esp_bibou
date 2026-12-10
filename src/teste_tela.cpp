@@ -2,11 +2,7 @@
 #include "tela_paralela.h"
 
 static TelaParalela::BarramentoParaleloLento barramento;
-static Arduino_ILI9341 tela(
-  &barramento, LCD_RST, 1, false, ILI9341_TFTWIDTH, ILI9341_TFTHEIGHT,
-  0, 0, 0, 0, TelaParalela::INICIALIZACAO_ILI9341,
-  sizeof(TelaParalela::INICIALIZACAO_ILI9341)
-);
+static TelaParalela::PainelILI9341 tela(barramento);
 
 struct CorTeste {
   const char* nome;
@@ -26,6 +22,10 @@ static bool telaIniciada = false;
 
 void setup() {
   Serial.begin(115200);
+  Serial.setTimeout(50);
+}
+
+static void iniciarTeste() {
   Serial.println("[TFT] Teste ILI9341 com barramento paralelo lento de 8 bits.");
   Serial.printf("[TFT] WR=%d RS/DC=%d CS=%d RST=%d; RD sem GPIO.\n",
     LCD_WR, LCD_DC, LCD_CS, LCD_RST);
@@ -46,7 +46,12 @@ void setup() {
 
 void loop() {
   if (!telaIniciada) {
-    delay(100);
+    if (Serial.available()) {
+      String comando = Serial.readStringUntil('\n');
+      comando.trim();
+      if (comando == "diag:tft vcc-ok") iniciarTeste();
+    }
+    delay(20);
     return;
   }
 

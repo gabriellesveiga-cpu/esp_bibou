@@ -6,12 +6,14 @@
 #include "wifi_config.h"
 #include "comunicacao.h"
 #include "rostinho.h"
+#include "expressoes.h"
 #include "motores.h"
 #include "bracos.h"
 #include "sensores.h"
 #include "energia.h"
 #include "seguranca.h"
 #include "base_carregamento.h"
+#include "perifericos.h"
 
 // =====================================
 // BIBOU - COMUNICACAO COM BIBOU OS
@@ -157,6 +159,7 @@ String gerarStatusJSON() {
 
   json += campoTexto("nome", "BIBOU") + ",";
   json += campoBool("online", true) + ",";
+  json += "\"imu\":" + obterDiagnosticoMpuJSON() + ",";
 
   // WIFI
   json += "\"wifi\":{";
@@ -175,6 +178,10 @@ String gerarStatusJSON() {
     "expressao",
     obterExpressao()
   ) + ",";
+  json += campoBool("rosto_inicializado", rostoInicializado()) + ",";
+#ifdef BIBOU_HTTP_SOMENTE_ROSTO
+  json += campoBool("http_somente_rosto", true) + ",";
+#endif
 
   // MOTORES
   json += "\"motores\":{";
@@ -281,18 +288,15 @@ bool comandoPermitido(String comando) {
     return true;
   }
 
-  // Expressoes
-  if (
-    comando == "rosto:normal" ||
-    comando == "rosto:feliz" ||
-    comando == "rosto:triste" ||
-    comando == "rosto:surpreso" ||
-    comando == "rosto:sono" ||
-    comando == "rosto:bravo" ||
-    comando == "rosto:esquerda" ||
-    comando == "rosto:direita"
-  ) {
-    return true;
+  if (comando.startsWith("rosto:")) {
+    if (expressaoValida(comando.substring(6))) return true;
+    if (comando == "rosto:piscar") return true;
+    if (comando.startsWith("rosto:olhar:")) {
+      const String direcao = comando.substring(sizeof("rosto:olhar:") - 1);
+      return direcao == "centro" || direcao == "esquerda" || direcao == "direita" ||
+             direcao == "cima" || direcao == "baixo";
+    }
+    return false;
   }
 
   // Bracos
@@ -389,10 +393,25 @@ void configurarRotas() {
 
     if (!verificarAcesso()) return;
 
+#ifdef BIBOU_HTTP_SOMENTE_LEITURA
+    servidor.send(403, "application/json", "{\"erro\":\"Modo somente leitura\"}");
+    return;
+#endif
     String comando = servidor.arg("comando");
 
     comando.trim();
     comando.toLowerCase();
+
+#ifdef BIBOU_HTTP_SOMENTE_ROSTO
+    if (!comando.startsWith("rosto:")) {
+      servidor.send(403, "application/json", "{\"erro\":\"Somente comandos de rosto\"}");
+      return;
+    }
+    if (!rostoInicializado()) {
+      servidor.send(409, "application/json", "{\"erro\":\"Tela ainda nao inicializada na bancada\"}");
+      return;
+    }
+#endif
 
     if (!comandoPermitido(comando)) {
       servidor.send(
@@ -458,11 +477,18 @@ void configurarRotas() {
 
 void iniciarComunicacao() {
   if (servidorIniciado) return;
+  if (WIFI_CELULAR[0] == '\0') {
+    Serial.println("[Wi-Fi] Configure include/wifi_config.local.h.");
+    return;
+  }
 
+  WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
 
+#ifndef BIBOU_WIFI_SEM_HTTP
   configurarRotas();
+#endif
 
   Serial.println("Conectando ao hotspot do iPhone...");
 
@@ -471,10 +497,11 @@ void iniciarComunicacao() {
     SENHA_CELULAR
   );
 
+#ifndef BIBOU_WIFI_SEM_HTTP
   servidor.begin();
-  servidorIniciado = true;
-
   Serial.println("Servidor BIBOU preparado!");
+#endif
+  servidorIniciado = true;
 }
 
 // =====================================
@@ -484,7 +511,7 @@ void iniciarComunicacao() {
 void atualizarComunicacao() {
   if (!servidorIniciado) return;
 
-#ifdef BIBOU_DIAGNOSTICO_USB
+#if defined(BIBOU_DIAGNOSTICO_USB) || defined(BIBOU_WIFI_SEM_HTTP) || defined(BIBOU_HTTP_SOMENTE_LEITURA)
   static int ultimoStatus = -1;
   const int status = WiFi.status();
   if (status != ultimoStatus) {
@@ -493,9 +520,9 @@ void atualizarComunicacao() {
   }
 #endif
 
-  if (servidorIniciado) {
-    servidor.handleClient();
-  }
+#ifndef BIBOU_WIFI_SEM_HTTP
+  servidor.handleClient();
+#endif
 
   unsigned long agora = millis();
 

@@ -189,6 +189,8 @@ class Servidor(HTTPServer):
 
 
 class Requisicao(BaseHTTPRequestHandler):
+    timeout = 2
+
     def log_message(self, formato, *args):
         # Registra apenas métodos e rotas conhecidos, sem a URL ou cabeçalhos brutos.
         pass
@@ -238,8 +240,9 @@ class Requisicao(BaseHTTPRequestHandler):
             if self.autorizado():
                 self.responder(200, bibou.status, cors=True)
         elif self.command == "POST" and self.rota == "/comando":
+            comando = self.ler_comando(url.query)
             if self.autorizado():
-                self.receber_comando(url.query)
+                self.receber_comando(comando)
         else:
             self.responder(404, {"erro": "Rota nao encontrada"})
 
@@ -260,8 +263,7 @@ class Requisicao(BaseHTTPRequestHandler):
             consulta += "&" + corpo.decode("utf-8", errors="replace")
         return parse_qs(consulta, keep_blank_values=True).get("comando", [""])[0].strip().lower()
 
-    def receber_comando(self, consulta):
-        comando = self.ler_comando(consulta)
+    def receber_comando(self, comando):
         grupo, separador, valor = comando.partition(":")
         emergencia = comando == "emergencia"
         if not emergencia and not (separador and comando_valido(grupo, valor)):
